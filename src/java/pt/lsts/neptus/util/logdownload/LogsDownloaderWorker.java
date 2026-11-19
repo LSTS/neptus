@@ -34,6 +34,7 @@ package pt.lsts.neptus.util.logdownload;
 
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Container;
 import java.awt.Frame;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -54,6 +55,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import javax.swing.Icon;
+import javax.swing.JComponent;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -229,6 +231,40 @@ public class LogsDownloaderWorker {
      */
     public JXPanel getContentPanel() {
         return gui.frameCompHolder;
+    }
+
+    /**
+     * Adds a component (e.g. a button) to the header of the log folders list, next to the "Log Folders" label.
+     * If the component is already in another container it will be moved here.
+     *
+     * @param comp the component to add
+     */
+    public void addLogFoldersHeaderComponent(JComponent comp) {
+        if (comp == null)
+            return;
+        Container oldParent = comp.getParent();
+        if (oldParent == gui.logFoldersHeaderControlsHolder)
+            return;
+        gui.logFoldersHeaderControlsHolder.add(comp);
+        if (oldParent != null) {
+            oldParent.revalidate();
+            oldParent.repaint();
+        }
+        gui.logFoldersHeaderControlsHolder.revalidate();
+        gui.logFoldersHeaderControlsHolder.repaint();
+    }
+
+    /**
+     * Removes a component previously added with {@link #addLogFoldersHeaderComponent(JComponent)}.
+     *
+     * @param comp the component to remove
+     */
+    public void removeLogFoldersHeaderComponent(JComponent comp) {
+        if (comp == null || comp.getParent() != gui.logFoldersHeaderControlsHolder)
+            return;
+        gui.logFoldersHeaderControlsHolder.remove(comp);
+        gui.logFoldersHeaderControlsHolder.revalidate();
+        gui.logFoldersHeaderControlsHolder.repaint();
     }
 
     /**

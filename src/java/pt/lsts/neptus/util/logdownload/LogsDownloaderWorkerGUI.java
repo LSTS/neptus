@@ -35,12 +35,14 @@ package pt.lsts.neptus.util.logdownload;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Dialog.ModalityType;
+import java.awt.Dimension;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.GroupLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
@@ -106,6 +108,8 @@ class LogsDownloaderWorkerGUI {
     JLabel logLabelLabel = null;
     MessagePanel msgPanel = null;
     JXLabel logFoldersListLabel = null;
+    JPanel logFoldersHeaderPanel = null;
+    JPanel logFoldersHeaderControlsHolder = null;
     JXLabel logFilesListLabel = null;
     JPanel downloadWorkersHolder = null;
     JScrollPane downloadWorkersScroll = null;
@@ -175,6 +179,32 @@ class LogsDownloaderWorkerGUI {
 
         logFoldersListLabel = new JXLabel("<html><b>" + I18n.text("Log Folders"), JLabel.CENTER);
         logFilesListLabel = new JXLabel("<html><b>" + I18n.text("Log Files"), JLabel.CENTER);
+
+        logFoldersHeaderControlsHolder = new JPanel();
+        logFoldersHeaderControlsHolder.setLayout(new BoxLayout(logFoldersHeaderControlsHolder, BoxLayout.X_AXIS));
+        logFoldersHeaderControlsHolder.setOpaque(false);
+        logFoldersHeaderPanel = new JPanel(new BorderLayout()) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Dimension getPreferredSize() {
+                Dimension d = super.getPreferredSize();
+                d.height = logFoldersListLabel.getPreferredSize().height;
+                return d;
+            }
+        };
+        logFoldersHeaderPanel.setOpaque(false);
+        logFoldersHeaderPanel.add(logFoldersHeaderControlsHolder, BorderLayout.WEST);
+        logFoldersHeaderPanel.add(logFoldersListLabel, BorderLayout.CENTER);
+        // Same width as the controls, to keep the label centered
+        logFoldersHeaderPanel.add(new JComponent() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Dimension getPreferredSize() {
+                return new Dimension(logFoldersHeaderControlsHolder.getPreferredSize().width, 0);
+            }
+        }, BorderLayout.EAST);
 
         diskFreeLabel = new JXLabel("<html><b>?", JLabel.CENTER);
         diskFreeLabel.setBackgroundPainter(getCompoundBackPainter());
@@ -393,7 +423,7 @@ class LogsDownloaderWorkerGUI {
                         layout.createSequentialGroup()
                         .addGroup(
                                 layout.createParallelGroup(GroupLayout.Alignment.CENTER)
-                                .addComponent(logFoldersListLabel)
+                                .addComponent(logFoldersHeaderPanel)
                                 .addGroup(
                                         layout.createParallelGroup(GroupLayout.Alignment.CENTER)
                                         .addComponent(logFolderScroll)
@@ -427,7 +457,8 @@ class LogsDownloaderWorkerGUI {
                         layout.createParallelGroup(GroupLayout.Alignment.CENTER)
                         .addGroup(
                                 layout.createSequentialGroup()
-                                .addComponent(logFoldersListLabel)
+                                .addComponent(logFoldersHeaderPanel, GroupLayout.PREFERRED_SIZE,
+                                        GroupLayout.PREFERRED_SIZE, GroupLayout.PREFERRED_SIZE)
                                 .addGroup(
                                         layout.createSequentialGroup()
                                         .addComponent(logFolderScroll, 180, GroupLayout.PREFERRED_SIZE, Short.MAX_VALUE)
