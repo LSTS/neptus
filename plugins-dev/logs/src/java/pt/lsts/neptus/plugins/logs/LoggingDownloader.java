@@ -34,16 +34,19 @@ package pt.lsts.neptus.plugins.logs;
 
 import java.awt.BorderLayout;
 import java.awt.Color;
-import java.awt.FlowLayout;
 import java.awt.Graphics2D;
+import java.awt.Insets;
 import java.awt.LinearGradientPaint;
+import java.awt.Point;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.net.URI;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Optional;
 import java.util.Timer;
@@ -54,12 +57,14 @@ import javax.swing.AbstractAction;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
 import javax.swing.JFrame;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
 import javax.swing.JOptionPane;
 import javax.swing.JTabbedPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingWorker;
 
 import org.jdesktop.swingx.JXButton;
-import org.jdesktop.swingx.JXPanel;
 import org.jdesktop.swingx.painter.CompoundPainter;
 import org.jdesktop.swingx.painter.GlossPainter;
 import org.jdesktop.swingx.painter.Painter;
@@ -84,8 +89,6 @@ import pt.lsts.neptus.plugins.NeptusMessageListener;
 import pt.lsts.neptus.plugins.NeptusProperty;
 import pt.lsts.neptus.plugins.NeptusProperty.LEVEL;
 import pt.lsts.neptus.plugins.PluginDescription;
-import pt.lsts.neptus.plugins.Popup;
-import pt.lsts.neptus.plugins.Popup.POSITION;
 import pt.lsts.neptus.plugins.update.IPeriodicUpdates;
 import pt.lsts.neptus.util.DateTimeUtil;
 import pt.lsts.neptus.util.GuiUtils;
@@ -102,12 +105,15 @@ import pt.lsts.neptus.util.logdownload.LogsDownloaderWorker;
  * 
  */
 @SuppressWarnings("serial")
-@Popup( pos = POSITION.RIGHT, width=300, height=100, accelerator='L')
-@PluginDescription(author = "Paulo Dias and José Pinto", name = "Log Download", description = "", version = "3.0.0", icon = "pt/lsts/neptus/plugins/logs/log.png", documentation = "logs-downloader/logs-downloader.html#console")
+@PluginDescription(author = "Paulo Dias and José Pinto", name = "Log Download", description = "", version = "3.0.0",
+        icon = "pt/lsts/neptus/plugins/logs/log.png", documentation = "logs-downloader/logs-downloader.html#console")
 public class LoggingDownloader extends ConsolePanel implements MainVehicleChangeListener, IPeriodicUpdates,
         ConfigurationListener, NeptusMessageListener {
 
     private final ImageIcon ICON = ImageUtils.getIcon("pt/lsts/neptus/plugins/logs/log.png");
+    private static final int HEADER_ICON_SIZE = 16;
+    private final ImageIcon ICON_HEADER = ImageUtils.getScaledIcon(ICON, HEADER_ICON_SIZE, HEADER_ICON_SIZE);
+    private final HashMap<Icon, Icon> headerIconsCache = new HashMap<>();
 
     @NeptusProperty(name = "Log List Update Period in Seconds", userLevel = LEVEL.REGULAR)
     public short logListUpdatePeriodSeconds = 30;
@@ -135,7 +141,7 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
 
     // UI
     protected ToolbarButton button = null;
-    protected ToolbarButton showDownloader = null, syncList = null;
+    protected ToolbarButton syncList = null;
 
     protected BarPainter barSyncValue = null;
 
@@ -153,6 +159,8 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
 
     private JFrame logsFrame;
     private JTabbedPane tabbledPane;
+
+    private JMenuItem showDownloaderMenuItem = null;
 
     public enum Operation {
         REQUEST_START(0),
@@ -187,12 +195,14 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
         button = new ToolbarButton(logCtrlAction); // ToolbarSwitch(ICON, "Log: (updating)", "logcontrol")
         // button.addActionListener(logCtrlAction);
         button.setEnabled(changeLogNameEnabled);
+        button.setMargin(new Insets(0, 2, 0, 2));
 
         syncList = new ToolbarButton(syncListAction);
         syncList.setToolTipText(syncListToolTipText);
         // / This should be a very short phrase. This is a button to sync day logs. The ideal size is to match the
         // letters number.
         syncList.setText(I18n.text("Sync Logs"));
+        syncList.setMargin(new Insets(0, 2, 0, 2));
         @SuppressWarnings("unchecked")
         Painter<JXButton> obp = syncList.getBackgroundPainter(); // this seam to be null
         barSyncValue = new BarPainter();
@@ -201,19 +211,7 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
         else
             syncList.setBackgroundPainter(new CompoundPainter<JXButton>(barSyncValue, new GlossPainter()));
 
-        showDownloader = new ToolbarButton(showDownloaderAction);
-        showDownloader.setToolTipText(I18n.text("Show Downloader"));
-
         setLayout(new BorderLayout());
-
-        JXPanel dlpanel = new JXPanel();
-        dlpanel.setLayout(new FlowLayout());
-
-        dlpanel.add(button);
-        dlpanel.add(syncList);
-        dlpanel.add(showDownloader);
-
-        add(dlpanel, BorderLayout.CENTER);
 
         tabbledPane = new JTabbedPane();
         if (getMainVehicleId() != null && !"".equalsIgnoreCase(getMainVehicleId())) {
@@ -229,7 +227,7 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
     }
 
     private void initializeActions() {
-        logCtrlAction = new AbstractAction(I18n.text("Logging Control"), ICON) { // ICON_STOPPED
+        logCtrlAction = new AbstractAction(I18n.text("Logging Control"), ICON_HEADER) { // ICON_STOPPED
             @Override
             public void actionPerformed(ActionEvent e) {
                 String name = JOptionPane.showInputDialog(getConsole(),
@@ -245,12 +243,11 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
             }
         };
 
-        showDownloaderAction = new AbstractAction(I18n.text("Show Downloader"),
-                LogsDownloaderWorker.getIcon()) {
+        showDownloaderAction = new AbstractAction(I18n.text("Log Download"),
+                ImageUtils.getScaledIcon(ICON, 16, 16)) {
             @Override
             public void actionPerformed(ActionEvent e) {
-                tabbledPane.setSelectedComponent(getDownloadWorker().getContentPanel());
-                getDownloadWorker().setVisible(true);
+                showDownloader();
             }
         };
 
@@ -320,6 +317,8 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
 
     @Override
     public void initSubPanel() {
+        registerShowDownloaderAccelerator();
+
         if (getConsole().getMainSystem() == null) {
             button.setEnabled(false);
             button.setToolTipText(I18n.text("Log: (communications not started)"));
@@ -340,6 +339,8 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
      */
     @Override
     public void cleanSubPanel() {
+        unregisterShowDownloaderAccelerator();
+
         if (ttaskUpdateLogList != null) {
             ttaskUpdateLogList.cancel();
             ttaskUpdateLogList = null;
@@ -366,6 +367,78 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
 //                }
 //            });            
 //        }
+    }
+
+    /**
+     * Shows the downloader frame, selecting the main system tab (Ctrl+L / View menu).
+     */
+    private void showDownloader() {
+        if (!logsFrame.isVisible() && getConsole() != null && getConsole().isShowing()) {
+            // Left side of the console, vertically centered
+            Point p = getConsole().getLocationOnScreen();
+            p.y += getConsole().getHeight() / 2 - logsFrame.getHeight() / 2;
+            logsFrame.setLocation(p);
+        }
+
+        LogsDownloaderWorker dw = getDownloadWorker();
+        if (dw != null) {
+            tabbledPane.setSelectedComponent(dw.getContentPanel());
+            dw.setVisible(true);
+        }
+        else {
+            logsFrame.setVisible(true);
+        }
+        logsFrame.toFront();
+    }
+
+    /**
+     * Adds the show downloader entry to the View menu and binds it to Ctrl+L.
+     */
+    private void registerShowDownloaderAccelerator() {
+        if (getConsole() == null || showDownloaderMenuItem != null)
+            return;
+
+        showDownloaderMenuItem = new JMenuItem(showDownloaderAction);
+        KeyStroke accelerator = KeyStroke.getKeyStroke(KeyEvent.VK_L, KeyEvent.CTRL_DOWN_MASK);
+        if (getConsole().registerGlobalKeyBinding(accelerator, showDownloaderAction))
+            showDownloaderMenuItem.setAccelerator(accelerator);
+        else
+            NeptusLog.pub().warn("Unable to register Ctrl+L key binding for the logs downloader");
+        getConsole().addJMenuIntoViewMenu(showDownloaderMenuItem);
+        getConsole().updateJMenuView();
+    }
+
+    private void unregisterShowDownloaderAccelerator() {
+        if (getConsole() == null || showDownloaderMenuItem == null)
+            return;
+
+        if (showDownloaderMenuItem.getAccelerator() != null)
+            getConsole().unRegisterGlobalKeyBinding(showDownloaderAction);
+        JMenu viewMenu = getConsole().getOrCreateJMenu(new String[] { I18n.text("View") });
+        if (viewMenu != null)
+            viewMenu.remove(showDownloaderMenuItem);
+        showDownloaderMenuItem = null;
+    }
+
+    /**
+     * @return the icon scaled to fit the downloader log folders header (cached)
+     */
+    private Icon getHeaderIcon(Icon icon) {
+        if (!(icon instanceof ImageIcon))
+            return icon;
+        return headerIconsCache.computeIfAbsent(icon,
+                ic -> ImageUtils.getScaledIcon((ImageIcon) ic, HEADER_ICON_SIZE, HEADER_ICON_SIZE));
+    }
+
+    /**
+     * Places the logging control and sync buttons in the log folders header of the given worker
+     * (moving them from any previous worker).
+     */
+    private void attachControlsToWorker(LogsDownloaderWorker dw) {
+        if (dw == null)
+            return;
+        dw.addLogFoldersHeaderComponent(button);
+        dw.addLogFoldersHeaderComponent(syncList);
     }
 
     /**
@@ -446,7 +519,7 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
 
         barSyncValue.setValue(1.0 * nSync / nTotal);
         syncList.setToolTipText(syncListToolTipText + " (" + nSync + " / " + nTotal + ")");
-        syncList.setIcon(icon);
+        syncList.setIcon(getHeaderIcon(icon));
         syncList.repaint();
     }
 
@@ -512,7 +585,8 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
         LogsDownloaderWorker dw = getDownloadWorker(id);
         if (dw == null)
             return;
-        
+
+        attachControlsToWorker(dw);
         String oldId = getDownloadWorker(id).getLogLabel();
         if (!id.equalsIgnoreCase(oldId)) {
             try {
@@ -805,7 +879,8 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
             RoundRectangle2D rect = new RoundRectangle2D.Double(2, 2, width, b.getHeight() - 4, 4, 4);
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
-            g.setPaint(new LinearGradientPaint(0, 0, getWidth(), getHeight(), new float[] { 0f, 1f }, new Color[] {
+            g.setPaint(new LinearGradientPaint(0, 0,
+                    Math.max(1, b.getWidth()), Math.max(1, b.getHeight()), new float[] { 0f, 1f }, new Color[] {
                     color, color.darker() }));
             g.fill(rect);
 
