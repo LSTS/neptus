@@ -80,23 +80,29 @@ public class Box2DInteraction extends InteractionAdapter implements Renderer2DPa
     @Override
     public void mouseReleased(MouseEvent event, StateRenderer2D source) {
         super.mouseReleased(event, source);
-        
+        if (point1 == null)
+            return;
+
         point2 = source.getRealWorldLocation(event.getPoint());
-        
+
         point1.convertToAbsoluteLatLonDepth();
         point2.convertToAbsoluteLatLonDepth();
-        
+
         double lat = (point1.getLatitudeDegs() + point2.getLatitudeDegs()) / 2;
         double lon = (point1.getLongitudeDegs() + point2.getLongitudeDegs()) / 2;
-        
+
         double offsets[] = point1.getOffsetFrom(point2);
-        double width = Math.abs(offsets[1]);
-        double length = Math.abs(offsets[0]);
-        
+        double rot = source.getRotation();
+        double cos = Math.cos(rot);
+        double sin = Math.sin(rot);
+        double width = Math.abs(-offsets[0] * sin + offsets[1] * cos);
+        double length = Math.abs(offsets[0] * cos + offsets[1] * sin);
+
         ParallelepipedElement element = new ParallelepipedElement(pivot.getMapGroup(), pivot);
         element.setWidth(width);
         element.setHeight(0);
         element.setLength(length);
+        element.setYawDeg(Math.toDegrees(rot));
         element.setColor(Color.red);
         element.setCenterLocation(new LocationType(lat, lon));
         pivot.addObject(element);
@@ -133,9 +139,11 @@ public class Box2DInteraction extends InteractionAdapter implements Renderer2DPa
         if (point1 != null && point2 != null) {
             
             double offsets[] = point1.getOffsetFrom(point2);
-            
-            double w = Math.abs(offsets[1]);
-            double h = Math.abs(offsets[0]);
+            double rot = renderer.getRotation();
+            double cos = Math.cos(rot);
+            double sin = Math.sin(rot);
+            double w = Math.abs(-offsets[0] * sin + offsets[1] * cos);
+            double h = Math.abs(offsets[0] * cos + offsets[1] * sin);
             g.setColor(Color.red.darker());
             g.setFont(new Font("Helvetica", Font.BOLD, 14));
             g.drawString(I18n.textf("Width: %width m",GuiUtils.getNeptusDecimalFormat(1).format(w)), 55, 20);
