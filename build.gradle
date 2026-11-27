@@ -485,9 +485,9 @@ project(':core') {
         implementation 'org.swinglabs:jxlayer:3.0.2'
 
         //implementation 'org.jzy3d:jzy3d-api:0.9.1' //incompatible with used 0.9.0!, 1.0.2
-        implementation name: 'jogl2/gluegen'
-        implementation name: 'jogl2/jogl-all'
         implementation name: 'jogl2/gluegen-rt'
+        implementation name: 'jogl2/jogl-all'
+        implementation name: 'jogl2/gluegen'
         implementation name: 'jogl2/jogl-all-natives-linux-amd64'
         implementation name: 'jogl2/gluegen-rt-natives-linux-amd64'
         implementation name: 'jogl2/jogl-all-natives-linux-i586'
