@@ -528,6 +528,8 @@ public class MRAMenuBar {
                             logFetcher.setHost(ftpUri.getHost());
                             logFetcher.setPort((ftpUri.getPort() <= 0) ? 21 : ftpUri.getPort());
                         }
+                        logFetcher.setSftpUri(LogsDownloaderWorker.chooseServiceUri(sys.getServiceProvided("sftp", "*"),
+                                logFetcher.getHost()));
 
                         logFetcher.setEnableHost(false);
                         logFetcher.setEnablePort(false);

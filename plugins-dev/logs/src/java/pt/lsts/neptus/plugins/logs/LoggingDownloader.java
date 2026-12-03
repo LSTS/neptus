@@ -592,6 +592,8 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
             try {
                 ImcSystem sys3 = ImcSystemsHolder.lookupSystemByName(id);
                 getDownloadWorker(id).setHost(sys3.getHostAddress());
+                getDownloadWorker(id).setSftpUri(LogsDownloaderWorker
+                        .chooseServiceUri(sys3.getServiceProvided("sftp", "*"), sys3.getHostAddress()));
                 getDownloadWorker(id).setLogLabel(id.toLowerCase());
                 getDownloadWorker(id).doReset(false);
                 scheduleDownloadListFromServer();
@@ -599,6 +601,7 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
             catch (Exception e) {
                 NeptusLog.pub().error("Bad log downloader settings for '" + id + "'", e);
                 getDownloadWorker(id).setHost("");
+                getDownloadWorker(id).setSftpUri(null);
                 getDownloadWorker(id).setLogLabel(id.toLowerCase());
                 getDownloadWorker(id).doReset(false);
             }
@@ -655,6 +658,9 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
                         }
                     }
                 }
+
+                // SFTP, preferring the same host as the FTP
+                dw.setSftpUri(LogsDownloaderWorker.chooseServiceUri(sys3.getServiceProvided("sftp", "*"), dw.getHost()));
             }
             catch (Exception e) {
                 e.printStackTrace();
