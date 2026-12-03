@@ -39,6 +39,7 @@ import java.awt.Frame;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -401,6 +402,22 @@ public class LogsDownloaderWorker {
     public void setPort(int port) {
         this.port = port;
         gui.portField.setText("" + port);
+    }
+
+    /**
+     * Chooses the service to use from the ones announced by the system (e.g. {@code
+     * sys.getServiceProvided("ftp", "*")}), each like "ftp://10.0.10.210:30021/" (with the ending "/" to be
+     * seen as a service).
+     * 
+     * @param uris the announced services (can be {@code null})
+     * @param preferredHost the host to prefer (e.g. the system one)
+     * @return the one with the preferredHost, or the first, or {@code null} if none
+     */
+    public static URI chooseServiceUri(List<URI> uris, String preferredHost) {
+        if (uris == null || uris.isEmpty())
+            return null;
+        return uris.stream().filter(uri -> uri.getHost() != null && uri.getHost().equalsIgnoreCase(preferredHost))
+                .findFirst().orElse(uris.get(0));
     }
 
     public String getLogLabel() {

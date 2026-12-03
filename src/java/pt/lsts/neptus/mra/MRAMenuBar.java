@@ -522,10 +522,11 @@ public class MRAMenuBar {
                         // logFetcher.setPort(sys.getRemoteUDPPort());
                         logFetcher.setLogLabel(sys.getName().toLowerCase());
                         //Vector<URI> sUri = sys.getServiceProvided("http", "dune");
-                        Vector<URI> sUri = sys.getServiceProvided("ftp", "");
-                        if (sUri.size() > 0) {
-                            logFetcher.setHost(sUri.get(0).getHost());
-                            logFetcher.setPort((sUri.get(0).getPort() <= 0) ? 21 : sUri.get(0).getPort());
+                        URI ftpUri = LogsDownloaderWorker.chooseServiceUri(sys.getServiceProvided("ftp", "*"),
+                                sys.getHostAddress());
+                        if (ftpUri != null) {
+                            logFetcher.setHost(ftpUri.getHost());
+                            logFetcher.setPort((ftpUri.getPort() <= 0) ? 21 : ftpUri.getPort());
                         }
 
                         logFetcher.setEnableHost(false);
