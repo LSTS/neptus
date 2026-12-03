@@ -124,7 +124,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
 	private long downloadedSize = 0;
 	private long fullSize = -1;
 
-    private FtpDownloader client = null;
+    private FtpDownloader downloader = null;
     private FTPFile ftpFile;
     private HashMap<String, FTPFile> directoryContentsList = new LinkedHashMap<>();
     
@@ -157,27 +157,27 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
 	}
 	
 	/**
-	 * @param client
+	 * @param downloader
 	 * @param id
 	 * @param uri
 	 */
-    public DownloaderPanel(FtpDownloader client, FTPFile ftpFile, String uri, File outFile,
+    public DownloaderPanel(FtpDownloader downloader, FTPFile ftpFile, String uri, File outFile,
             ScheduledThreadPoolExecutor threadScheduledPool, QueueWorkTickets<DownloaderPanel> queueWorkTickets) {
-        this(client, ftpFile, uri, outFile, null, threadScheduledPool, queueWorkTickets);
+        this(downloader, ftpFile, uri, outFile, null, threadScheduledPool, queueWorkTickets);
     }
 
     /**
-     * @param client
+     * @param downloader
      * @param ftpFile
      * @param uri
      * @param outFile
      * @param directoryContentsList
      */
-    public DownloaderPanel(FtpDownloader client, FTPFile ftpFile, String uri, File outFile,
+    public DownloaderPanel(FtpDownloader downloader, FTPFile ftpFile, String uri, File outFile,
             HashMap<String, FTPFile> directoryContentsList, ScheduledThreadPoolExecutor threadScheduledPool,
             QueueWorkTickets<DownloaderPanel> queueWorkTickets) {
 	    this();
-		this.client = client;
+		this.downloader = downloader;
 		this.ftpFile = ftpFile;
 		this.name = ftpFile.getName();
 		this.uri = uri;
@@ -545,7 +545,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
 	}
 
 	/**
-	 * Called to stop the download and invalidate the component by removing the FTP client.
+	 * Called to stop the download and invalidate the component by removing the downloader.
 	 */
 	public void actionStopAndInvalidate() {
 	    new Thread() {
@@ -615,9 +615,9 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                 + (isDirectory ? " directory" : "")
                 + " '" + name + "' from '" + uri + "' to " + outFile.getAbsolutePath());
 
-        if (!client.isAlive()) {
+        if (!downloader.isAlive()) {
             try {
-                client.renewClient();
+                downloader.renewClient();
             }
             catch (Exception e) {
                 e.printStackTrace();
@@ -643,7 +643,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
         
         try {
             // For directory
-            HashMap<String, FTPFile> fileList = directoryContentsList; // client.listDirectory("/" + uri);
+            HashMap<String, FTPFile> fileList = directoryContentsList; // downloader.listDirectory("/" + uri);
             long contentLengh = ftpFile.getSize();
             final long listSize = fileList.size();
 
@@ -662,8 +662,8 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                     downloadedSize = 0;
                 }
                 
-                // System.out.println("FTP Client is connected " + client.getClient().isConnected());
-                stream = client.retrieveFileStream(uri, begByte);
+                // System.out.println("FTP Client is connected " + downloader.getClient().isConnected());
+                stream = downloader.retrieveFileStream(uri, begByte);
                 
                 fullSize = ftpFile.getSize();
                 
@@ -707,8 +707,8 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                 }
                 if(streamRes && fullSize == downloadedSize) {
                     setStateDone();
-                    // downloadButton.setEnabled(false); //FIXME pdias 20130805 For now disable redownload because the get stream above from client cames null
-                    // client.getClient().disconnect();
+                    // downloadButton.setEnabled(false); //FIXME pdias 20130805 For now disable redownload because the get stream above from downloader cames null
+                    // downloader.getClient().disconnect();
                     getMsgLabel().setText(I18n.textf("Saved in '%filePath'", outFile.getAbsolutePath()));
                 }
                 else {
@@ -746,7 +746,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                             continue;
                         }
                         
-                        stream = client.retrieveFileStream(key, 0);
+                        stream = downloader.retrieveFileStream(key, 0);
                         
                         out.getParentFile().mkdirs();
                         try {
@@ -758,7 +758,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                         
                         boolean streamRes = StreamUtil.copyStreamToFile(stream, out, false);
                         out.setLastModified(fileList.get(key).getTimestamp().getTimeInMillis());
-                        client.completePendingCommand();
+                        downloader.completePendingCommand();
                         if (streamRes)
                             doneFilesForDirectory++;
                     }
@@ -778,7 +778,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                                     / ((endTimeMillis - startTimeMillis) / 1000.0), 1)) + "B/s"));
                     getMsgLabel().setText(I18n.textf("Saved in '%filePath'", outFile.getAbsolutePath()));
                     setStateDone();
-                    // client.getClient().disconnect();
+                    // downloader.getClient().disconnect();
                 }
                 else { 
                     setStateNotDone();
@@ -804,8 +804,8 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
         finally {
             queueWorkTickets.release(this);
             try {
-                if (client.isConnected())
-                    client.close();
+                if (downloader.isConnected())
+                    downloader.close();
             }
             catch (IOException e) {
                 e.printStackTrace();
@@ -840,10 +840,10 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
             e.printStackTrace();
         }
         try {
-            if (client != null && client.isConnected())
-                client.close();
+            if (downloader != null && downloader.isConnected())
+                downloader.close();
             if (invalidate)
-                client = null;
+                downloader = null;
         }
         catch (Exception e) {
             e.printStackTrace();
