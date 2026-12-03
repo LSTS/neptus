@@ -33,6 +33,7 @@
 package pt.lsts.neptus.ftp;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.SocketException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -51,6 +52,7 @@ import pt.lsts.neptus.NeptusLog;
 public class FtpDownloader {
     private static final int DATA_TIMEOUT_MILLIS = 15000;
     private static final boolean REMOTE_VERIFICATION_ENABLED_DEFAULT = true;
+    private static final String ANONYMOUS_USERNAME = "anonymous";
 
     private FTPClient client;
 
@@ -75,15 +77,18 @@ public class FtpDownloader {
         this(host, port, REMOTE_VERIFICATION_ENABLED_DEFAULT);
     }
 
-    public void renewClient() throws SocketException, IOException {
-        renewClient(username, password);
+    /**
+     * @return {@code true} if logged in (if not, the connection is closed)
+     */
+    public boolean renewClient() throws SocketException, IOException {
+        return renewClient(username, password);
     }
 
     /**
      * @throws SocketException
      * @throws IOException
      */
-    public void renewClient(String username, String password) throws SocketException, IOException {
+    public boolean renewClient(String username, String password) throws SocketException, IOException {
         if (client != null) {
             try {
                 if (client.isConnected())
@@ -120,10 +125,20 @@ public class FtpDownloader {
         if (password != null)
             this.password = password;
         
-        client.login(username == null ? "anonymous" : username, password == null ? "" : password);
+        boolean loggedIn = client.login(username == null ? ANONYMOUS_USERNAME : username,
+                password == null ? "" : password);
+        if (!loggedIn) {
+            NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: login refused by " + host + ":" + port
+                    + " for " + (username == null ? ANONYMOUS_USERNAME : username) + " ("
+                    + client.getReplyString().trim() + ")");
+            // Not logged in is not usable, so not connected (callers renew if not connected)
+            client.disconnect();
+            return false;
+        }
 
         client.setFileType(FTP.BINARY_FILE_TYPE);
         client.setControlEncoding("UTF-8");
+        return true;
     }
 
     /**
@@ -197,7 +212,7 @@ public class FtpDownloader {
         ArrayList<FTPFile> toDoList = new ArrayList<FTPFile>();
         LinkedHashMap<String, FTPFile> finalList = new LinkedHashMap<String, FTPFile>();
         
-        if (!client.isConnected()) {
+        if (!isAlive()) {
             try {
                 renewClient();
             }
@@ -206,7 +221,7 @@ public class FtpDownloader {
             }
         }
 
-        FTPFile[] lstFiles = client.listFiles(new String(path.getBytes(), "ISO-8859-1"));
+        FTPFile[] lstFiles = listFiles(path);
         if (lstFiles.length == 0) {
             NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: No files listing in folder '" + path + "' from " + host);
             return finalList;
@@ -238,19 +253,19 @@ public class FtpDownloader {
             }
         }
 
-        FTPFile[] lstFiles = client.listFiles("/");
+        FTPFile[] lstFiles = listFiles("/");
         if (lstFiles.length == 0) {
             NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: Empty listing folder '/' from " + host);
             return list;
         }
         for (FTPFile f : lstFiles) {
             if(f.isDirectory()) {
-                String workingDirectory = "/" + new String(f.getName().getBytes(), "ISO-8859-1"); 
-                FTPFile[] files = client.listFiles(workingDirectory);
+                String workingDirectory = "/" + f.getName();
+                FTPFile[] files = listFiles(workingDirectory);
                 
                 if(files.length == 0) {
                     NeptusLog.pub().warn(":: " + workingDirectory + " has 0 files. Deleting folder");
-                    boolean deletionOfEmptyLogFolder = client.deleteFile(workingDirectory);
+                    boolean deletionOfEmptyLogFolder = deleteFile(new String(workingDirectory.getBytes(), "ISO-8859-1"));
                     if (!deletionOfEmptyLogFolder) {
                         NeptusLog.pub().warn(":: " + workingDirectory + " has 0 files. Fail deletion of folder");
                     }
@@ -313,6 +328,39 @@ public class FtpDownloader {
 //        return true;
 //    }
 
+    /**
+     * Lists the files in the path (converted to ISO-8859-1 to avoid problems with non English languages).
+     */
+    public FTPFile[] listFiles(String path) throws IOException {
+        return client.listFiles(new String(path.getBytes(), "ISO-8859-1"));
+    }
+
+    /**
+     * Gets the stream of the file in the path (converted to ISO-8859-1 to avoid problems with non English
+     * languages). Call {@link #completePendingCommand()} after reading it.
+     * 
+     * @param restartOffset the byte to start from (to resume a download, 0 for all)
+     */
+    public InputStream retrieveFileStream(String path, long restartOffset) throws IOException {
+        client.setRestartOffset(restartOffset);
+        return client.retrieveFileStream(new String(path.getBytes(), "ISO-8859-1"));
+    }
+
+    /**
+     * To call after reading the stream from {@link #retrieveFileStream(String, long)}.
+     */
+    public boolean completePendingCommand() throws IOException {
+        return client != null && client.completePendingCommand();
+    }
+
+    public boolean deleteFile(String path) throws IOException {
+        return client.deleteFile(path);
+    }
+
+    public boolean removeDirectory(String path) throws IOException {
+        return client.removeDirectory(path);
+    }
+
     public FTPClient getClient() {
         return client;
     }
@@ -322,6 +370,39 @@ public class FtpDownloader {
             return false;
         
         return client.isConnected();
+    }
+
+    /**
+     * Checks with the server (FTP NOOP) if the connection is still usable, not only the local socket state. Servers
+     * close idle connections and the client keeps saying it is connected. If not
+     * usable, the connection is closed (so {@link #isConnected()} is {@code false} and the callers renew it).
+     * 
+     * Not to be called while a file transfer is pending.
+     * 
+     * @return if connected and the server answers
+     */
+    public boolean isAlive() {
+        if (!isConnected())
+            return false;
+
+        String reason;
+        try {
+            if (client.sendNoOp())
+                return true;
+            reason = client.getReplyString().trim();
+        }
+        catch (IOException e) {
+            reason = e.getMessage();
+        }
+        NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: connection to " + host + ":" + port
+                + " no longer usable (" + reason + "), closing it");
+        try {
+            client.disconnect();
+        }
+        catch (IOException e) {
+            NeptusLog.pub().debug(e);
+        }
+        return false;
     }
     
     public void close() throws IOException {
