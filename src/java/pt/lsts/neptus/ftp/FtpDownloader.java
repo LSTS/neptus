@@ -166,6 +166,14 @@ public class FtpDownloader {
     }
 
     /**
+     * @return the URI of the login, e.g. "ftp://10.0.10.210:30021/" or "ftp://lsts@10.0.10.210:30021/" (no
+     *         password)
+     */
+    public String getLoginUri() {
+        return "ftp://" + (username == null ? "" : username + "@") + host + ":" + port + "/";
+    }
+
+    /**
      * @param host the host to set
      */
     public void setHostAndPort(String host, int port) {
