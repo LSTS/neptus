@@ -615,7 +615,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                 + (isDirectory ? " directory" : "")
                 + " '" + name + "' from '" + uri + "' to " + outFile.getAbsolutePath());
 
-        if (!client.isConnected()) {
+        if (!client.isAlive()) {
             try {
                 client.renewClient();
             }
@@ -656,16 +656,14 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
             if (!isDirectory) {
                 if (begByte > 0) {
                     downloadedSize = begByte;
-                    client.getClient().setRestartOffset(begByte);
                     System.out.println(DownloaderPanel.class.getSimpleName() + " :: " + "using resume");
-                    begByte = client.getClient().getRestartOffset();
                 }
                 else {
                     downloadedSize = 0;
                 }
                 
                 // System.out.println("FTP Client is connected " + client.getClient().isConnected());
-                stream = client.getClient().retrieveFileStream(new String(uri.getBytes(), "ISO-8859-1"));
+                stream = client.retrieveFileStream(uri, begByte);
                 
                 fullSize = ftpFile.getSize();
                 
@@ -748,7 +746,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                             continue;
                         }
                         
-                        stream = client.getClient().retrieveFileStream(new String(key.getBytes(), "ISO-8859-1"));
+                        stream = client.retrieveFileStream(key, 0);
                         
                         out.getParentFile().mkdirs();
                         try {
@@ -760,9 +758,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
                         
                         boolean streamRes = StreamUtil.copyStreamToFile(stream, out, false);
                         out.setLastModified(fileList.get(key).getTimestamp().getTimeInMillis());
-                        if (client.getClient() != null) {
-                            client.getClient().completePendingCommand();
-                        }
+                        client.completePendingCommand();
                         if (streamRes)
                             doneFilesForDirectory++;
                     }
@@ -809,7 +805,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
             queueWorkTickets.release(this);
             try {
                 if (client.isConnected())
-                    client.getClient().disconnect();
+                    client.close();
             }
             catch (IOException e) {
                 e.printStackTrace();
@@ -845,7 +841,7 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
         }
         try {
             if (client != null && client.isConnected())
-                client.getClient().disconnect();
+                client.close();
             if (invalidate)
                 client = null;
         }
