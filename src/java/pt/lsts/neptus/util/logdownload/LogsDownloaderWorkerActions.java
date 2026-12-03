@@ -65,6 +65,7 @@ import pt.lsts.neptus.ftp.FtpDownloader;
 import pt.lsts.neptus.i18n.I18n;
 import pt.lsts.neptus.util.GuiUtils;
 import pt.lsts.neptus.util.conf.GeneralPreferences;
+import pt.lsts.neptus.util.logdownload.LogsDownloaderWorkerUtil.ConnectionProgress;
 
 /**
  * @author pdias
@@ -159,6 +160,8 @@ class LogsDownloaderWorkerActions {
                 
                 JToggleButton button = (JToggleButton) e.getSource();
                 boolean stopByButton = !button.isSelected();
+
+                boolean askCredentials = !worker.isProgrammaticListRequest();
                 
                 gui.downloadListButton.setIcon(!stopByButton ? LogsDownloaderWorkerGUI.ICON_DOWNLOAD_LIST_STOP
                         : LogsDownloaderWorkerGUI.ICON_DOWNLOAD_LIST);
@@ -191,7 +194,7 @@ class LogsDownloaderWorkerActions {
                         LinkedHashMap<FTPFile, String> retList = new LinkedHashMap<>();
 
                         // Get list from servers
-                        getFromServersBaseLogList(retList, serversLogPresenceList);
+                        getFromServersBaseLogList(retList, serversLogPresenceList, askCredentials);
                         
                         if (retList.isEmpty()) {
                             gui.msgPanel.writeMessageTextln(I18n.text("Done"));
@@ -309,16 +312,29 @@ class LogsDownloaderWorkerActions {
      * 
      * @param baselogFolderList
      * @param serversLogPresenceList
+     * @param askCredentials if the user can be asked for credentials
      */
     private void getFromServersBaseLogList(LinkedHashMap<FTPFile, String> baselogFolderList,
-            LinkedHashMap<String, String> serversLogPresenceList) {
+            LinkedHashMap<String, String> serversLogPresenceList, boolean askCredentials) {
         long timeD1 = System.currentTimeMillis();
         ArrayList<String> servers = worker.getServersList();
         Map<String, LinkedHashMap<FTPFile, String>> retLst = new LinkedHashMap<>();
+
+        ConnectionProgress progress = new ConnectionProgress() {
+            @Override
+            public void note(String text) {
+                SwingUtilities.invokeLater(() -> gui.listHandlingProgressBar.setString(text));
+            }
+
+            @Override
+            public boolean isCanceled() {
+                return stopLogListProcessing;
+            }
+        };
         servers.parallelStream().forEach(serverKey -> {
             try {
                 long timeD2 = System.currentTimeMillis();
-                LinkedHashMap<FTPFile, String> ret = getBaseLogListFrom(serverKey);
+                LinkedHashMap<FTPFile, String> ret = getBaseLogListFrom(serverKey, askCredentials, progress);
                 retLst.put(serverKey, ret);
                 NeptusLog.pub().debug(".......get list from '" + serverKey + "' server "
                         + (System.currentTimeMillis() - timeD2) + "ms");
@@ -341,10 +357,19 @@ class LogsDownloaderWorkerActions {
      * Uses {@link LogsDownloaderWorker#getHostFor(String)} and
      * {@link LogsDownloaderWorker#getPortFor(String)} to fill the destination.
      * 
+     * Logs in with the credentials given in runtime or anonymous
+     * ({@link LogsDownloaderWorkerUtil#getOrRenewFtpDownloader(String, LinkedHashMap, String, int, String, ConnectionProgress)}).
+     * If refused and askCredentials, asks the user for the credentials
+     * ({@link LogsDownloaderWorkerUtil#loginAskingUser}).
+     * 
      * @param serverKey
+     * @param askCredentials if the user can be asked for credentials
+     * @param progress to show the connection attempts (on the list progress bar) and cancel them (with the stop
+     *            of the list button) (can be {@code null})
      * @return
      */
-    private LinkedHashMap<FTPFile, String> getBaseLogListFrom(String serverKey) {
+    private LinkedHashMap<FTPFile, String> getBaseLogListFrom(String serverKey, boolean askCredentials,
+            ConnectionProgress progress) {
         LinkedHashMap<FTPFile, String> retList = null;
         String host = worker.getHostFor(serverKey);
         int port = worker.getPortFor(serverKey);
@@ -354,14 +379,23 @@ class LogsDownloaderWorkerActions {
         
         try {
             FtpDownloader clientFtp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey,
-                    worker.getFtpDownloaders(), host, port);
+                    worker.getFtpDownloaders(), host, port, worker.getLogLabel(), progress);
+            if (!clientFtp.isConnected()) { // Login refused or cancelled
+                if (!askCredentials)
+                    throw new IOException("Login refused for '" + serverKey + "'");
+                clientFtp = LogsDownloaderWorkerUtil.loginAskingUser(serverKey, worker.getFtpDownloaders(), host,
+                        port, worker.getLogLabel(), gui.frame, progress);
+            }
             if (!worker.serverAvailabilityForListing.contains(serverKey))
                 worker.serverAvailabilityForListing.add(serverKey);
             retList = clientFtp.listLogs();
         }
         catch (Exception e) {
-            NeptusLog.pub().error("Connecting " + serverKey + " with " 
-                    + host + ":" + port + " with error: " + e.getMessage());
+            String msg = "Connecting " + serverKey + " with " + host + ":" + port + " with error: " + e.getMessage();
+            if (LogsDownloaderWorker.SERVER_CAM.equals(serverKey))
+                NeptusLog.pub().warn(msg);
+            else
+                NeptusLog.pub().error(msg);
             worker.serverAvailabilityForListing.remove(serverKey);
         }
         return retList;

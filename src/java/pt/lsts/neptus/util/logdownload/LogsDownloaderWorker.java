@@ -107,6 +107,7 @@ public class LogsDownloaderWorker {
 
     private final ArrayList<String> serversList = new ArrayList<>(2);
     private final LinkedHashMap<String, FtpDownloader> ftpDownloaders = new LinkedHashMap<>(2);
+    private volatile boolean programmaticListRequest = false;
 
     private String host = "127.0.0.1";
     private int port = DEFAULT_PORT;
@@ -324,6 +325,10 @@ public class LogsDownloaderWorker {
     
     LinkedHashMap<String, FtpDownloader> getFtpDownloaders() {
         return ftpDownloaders;
+    }
+
+    boolean isProgrammaticListRequest() {
+        return programmaticListRequest;
     }
     
     /**
@@ -588,7 +593,8 @@ public class LogsDownloaderWorker {
             String serverKey = lfx.getHost();
             String host = getHostFor(serverKey); // lfx.getHost();
             int port = getPortFor(serverKey); // this.port;
-            FtpDownloader ftpDownloader = new FtpDownloader(host, port, false);
+            FtpDownloader ftpDownloader = LogsDownloaderWorkerUtil.createFtpDownloaderLike(ftpDownloaders.get(serverKey),
+                    host, port);
 
             if (lfx.isDirectory()) {
                 HashMap<String, FTPFile> directoryContentsList = new LinkedHashMap<>();
@@ -964,9 +970,14 @@ public class LogsDownloaderWorker {
     // --------------------------------------------------------------
     // Public interface methods
 
-    public boolean doUpdateListFromServer() {
-        gui.downloadListButton.doClick(100);
-        return true;
+    public void doUpdateListFromServer() {
+        programmaticListRequest = true;
+        try {
+            gui.downloadListButton.doClick(100);
+        }
+        finally {
+            programmaticListRequest = false;
+        }
     }
 
     /**
