@@ -63,7 +63,6 @@ import javax.swing.SwingWorker;
 import javax.swing.event.ListSelectionEvent;
 import javax.swing.event.ListSelectionListener;
 
-import org.apache.commons.net.ftp.FTPClient;
 import org.apache.commons.net.ftp.FTPFile;
 import org.jdesktop.swingx.JXLabel;
 import org.jdesktop.swingx.JXPanel;
@@ -300,7 +299,7 @@ public class LogsDownloaderWorker {
         for (FtpDownloader ftpDwnld : ftpDownloaders.values().toArray(new FtpDownloader[ftpDownloaders.size()])) {
             if (ftpDwnld != null && ftpDwnld.isConnected()) {
                 try {
-                    ftpDwnld.getClient().disconnect();
+                    ftpDwnld.close();
                 }
                 catch (IOException e) {
                     e.printStackTrace();
@@ -775,7 +774,7 @@ public class LogsDownloaderWorker {
                                         NeptusLog.pub().error("Error connecting to FTP deleting from '" + host + "@" + port +
                                                 "' folder  '" + path + "' : " + e.getMessage());
                                     }
-                                    ret3 |= ftp != null && removeDirectoryByPath(ftp.getClient(), path);
+                                    ret3 |= ftp != null && removeDirectoryByPath(ftp, path);
                                 }
                                 catch (Exception e) {
                                     NeptusLog.pub().error("Error FTP deleting from '" + host + "@" + port +
@@ -809,8 +808,7 @@ public class LogsDownloaderWorker {
                 NeptusLog.pub().error("Error connecting to FTP deleting from '" + host + "@" + port + "'" +
                         (isDirectory ? " folder " : " file ") + "'" + path + "' : " + e.getMessage());
             }
-            ret = ftp != null && (isDirectory ? ftp.getClient().removeDirectory("/" + path) :
-                    ftp.getClient().deleteFile("/" + path));
+            ret = ftp != null && (isDirectory ? ftp.removeDirectory("/" + path) : ftp.deleteFile("/" + path));
         }
         catch (Exception e) {
             NeptusLog.pub().error("Error FTP deleting from '" + host + "@" + port + "'" +
@@ -819,13 +817,13 @@ public class LogsDownloaderWorker {
         return ret;
     }
 
-    private static boolean removeDirectoryByPath(FTPClient client, String path) throws IOException {
+    private static boolean removeDirectoryByPath(FtpDownloader client, String path) throws IOException {
         String dirToRemove = path.substring(path.lastIndexOf('/')+1);
         String parentDir = path.substring(0, path.lastIndexOf('/'));
         return removeDirectoryByPath(client, parentDir, dirToRemove);
     }
 
-    private static boolean removeDirectoryByPath(FTPClient ftpClient, String parentDir,
+    private static boolean removeDirectoryByPath(FtpDownloader ftpClient, String parentDir,
             String currentDir) throws IOException {
         String dirToList = parentDir;
         if (!currentDir.equals("")) {
