@@ -36,7 +36,6 @@ import java.awt.Dialog.ModalityType;
 import java.awt.event.ActionEvent;
 import java.io.File;
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -534,15 +533,6 @@ class LogsDownloaderWorkerActions {
                     if (!serversLogPresenceList.get(logDir).contains(serverKey))
                         continue;
 
-                    // This is needed to avoid problems with non English languages
-                    String isoStr = logDir;
-                    try {
-                        isoStr = new String(logDir.getBytes(), "ISO-8859-1");
-                    }
-                    catch (UnsupportedEncodingException e) {
-                        NeptusLog.pub().warn(e);
-                    }
-
                     LogFolderInfo lFolder = null;
                     for (LogFolderInfo lfi : tmpLogFolders) {
                         if (lfi.getName().equals(logDir)) {
@@ -553,7 +543,7 @@ class LogsDownloaderWorkerActions {
                     if (lFolder == null)
                         lFolder = new LogFolderInfo(logDir);
 
-                    if (!ftpServer.isConnected()) {
+                    if (!ftpServer.isAlive()) {
                         try {
                             ftpServer.renewClient();
                         }
@@ -564,7 +554,7 @@ class LogsDownloaderWorkerActions {
                     }
 
                     try {
-                        FTPFile[] files = ftpServer.getClient().listFiles("/" + isoStr + "/");
+                        FTPFile[] files = ftpServer.listFiles("/" + logDir + "/"); // ISO-8859-1 conversion inside
                         for (FTPFile file : files) {
                             if (stopLogListProcessing)
                                 break;
@@ -609,7 +599,7 @@ class LogsDownloaderWorkerActions {
                         }
                     }
                     catch (Exception e) {
-                        System.err.println(isoStr);
+                        System.err.println(logDir);
                         e.printStackTrace();
                     }
                 }
