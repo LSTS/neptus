@@ -37,6 +37,7 @@ import java.awt.event.ActionEvent;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -312,7 +313,7 @@ class LogsDownloaderWorkerActions {
      * 
      * @param baselogFolderList
      * @param serversLogPresenceList
-     * @param askCredentials if the user can be asked for credentials
+     * @param askCredentials if the user can be asked for SFTP credentials or private key passphrases
      */
     private void getFromServersBaseLogList(LinkedHashMap<FTPFile, String> baselogFolderList,
             LinkedHashMap<String, String> serversLogPresenceList, boolean askCredentials) {
@@ -320,6 +321,8 @@ class LogsDownloaderWorkerActions {
         ArrayList<String> servers = worker.getServersList();
         Map<String, LinkedHashMap<FTPFile, String>> retLst = new LinkedHashMap<>();
 
+        if (servers.stream().anyMatch(serverKey -> worker.getSftpUriFor(serverKey) != null))
+            LogsDownloaderWorkerUtil.askSftpKeyPassphrasesIfNeeded(gui.frame, askCredentials);
         ConnectionProgress progress = new ConnectionProgress() {
             @Override
             public void note(String text) {
@@ -357,13 +360,14 @@ class LogsDownloaderWorkerActions {
      * Uses {@link LogsDownloaderWorker#getHostFor(String)} and
      * {@link LogsDownloaderWorker#getPortFor(String)} to fill the destination.
      * 
-     * Logs in with the credentials given in runtime or anonymous
-     * ({@link LogsDownloaderWorkerUtil#getOrRenewFtpDownloader(String, LinkedHashMap, String, int, String, ConnectionProgress)}).
-     * If refused and askCredentials, asks the user for the credentials
-     * ({@link LogsDownloaderWorkerUtil#loginAskingUser}).
+     * Tries SFTP if the system announced it (or it was the last login that worked) and else FTP
+     * ({@link LogsDownloaderWorkerUtil#getOrRenewFtpDownloader(String, LinkedHashMap, String, int, URI, String, boolean, ConnectionProgress)}).
+     * If the login fails and askCredentials, asks the user for the credentials or to use FTP
+     * ({@link LogsDownloaderWorkerUtil#loginAskingUser}); if not askCredentials and SFTP fails, tries FTP. The
+     * login that worked is kept as the last one ({@link LogsDownloaderWorkerUtil#rememberLogin(String, FtpDownloader)}).
      * 
      * @param serverKey
-     * @param askCredentials if the user can be asked for credentials
+     * @param askCredentials if the user can be asked for credentials or to use FTP
      * @param progress to show the connection attempts (on the list progress bar) and cancel them (with the stop
      *            of the list button) (can be {@code null})
      * @return
@@ -377,15 +381,18 @@ class LogsDownloaderWorkerActions {
         if (host.length() == 0) // || !worker.isServerAvailable(serverKey))
             return retList;
         
+        URI sftpUri = worker.getSftpUriFor(serverKey);
         try {
             FtpDownloader clientFtp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey,
-                    worker.getFtpDownloaders(), host, port, worker.getLogLabel(), progress);
+                    worker.getFtpDownloaders(), host, port, sftpUri, worker.getLogLabel(), !askCredentials, progress);
             if (!clientFtp.isConnected()) { // Login refused or cancelled
                 if (!askCredentials)
                     throw new IOException("Login refused for '" + serverKey + "'");
-                clientFtp = LogsDownloaderWorkerUtil.loginAskingUser(serverKey, worker.getFtpDownloaders(), host,
-                        port, worker.getLogLabel(), gui.frame, progress);
+                clientFtp = LogsDownloaderWorkerUtil.loginAskingUser(serverKey, worker.getFtpDownloaders(),
+                        clientFtp, host, port, sftpUri, worker.getLogLabel(), gui.frame, progress);
             }
+            LogsDownloaderWorkerUtil.rememberLogin(
+                    LogsDownloaderWorkerUtil.getCredentialsName(worker.getLogLabel(), serverKey), clientFtp);
             if (!worker.serverAvailabilityForListing.contains(serverKey))
                 worker.serverAvailabilityForListing.add(serverKey);
             retList = clientFtp.listLogs();
@@ -549,7 +556,8 @@ class LogsDownloaderWorkerActions {
                 int port = worker.getPortFor(serverKey);
                 try {
                     ftpServer = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey,
-                            worker.getFtpDownloaders(), hostName, port);
+                            worker.getFtpDownloaders(), hostName, port, worker.getSftpUriFor(serverKey),
+                            worker.getLogLabel());
                 }
                 catch (Exception e) {
                     NeptusLog.pub().warn(String.format("Problems connecting to '%s:%d': %s", hostName, port, e.getMessage()));

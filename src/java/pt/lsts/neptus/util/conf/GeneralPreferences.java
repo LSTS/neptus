@@ -168,6 +168,13 @@ public class GeneralPreferences implements PropertiesProvider {
             description = "Use it carefully knowing that it may corrupt the last log because are files being written.")
     public static boolean logsDownloaderIgnoreActiveLog = true;
 
+    @NeptusProperty(name = "Logs Downloader - SFTP Private Key", category = "IMC Logs Downloader", userLevel = LEVEL.ADVANCED,
+            description = "Private key file, or folder with the keys (by default the user .ssh folder, the keys "
+                    + "named lsts* are tried first and then all the others), to download the logs by SFTP from the "
+                    + "systems that announce it (e.g. sftp://user@10.0.10.210:22/), with the announced username. If no key "
+                    + "works the credentials are asked.")
+    public static File logsDownloaderSftpPrivateKey = new File(System.getProperty("user.home"), ".ssh");
+
     // -------------------------------------------------------------------------
 
     @NeptusProperty(name = "Heartbeat Time Period (ms)", category = "IMC Communications", userLevel = LEVEL.ADVANCED)

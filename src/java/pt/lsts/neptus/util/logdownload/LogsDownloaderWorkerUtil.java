@@ -40,9 +40,20 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.MouseListener;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -51,10 +62,15 @@ import java.util.concurrent.ThreadFactory;
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JMenuItem;
+import javax.swing.JOptionPane;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 
 import org.apache.commons.lang.StringUtils;
+
+import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.JSchException;
+import com.jcraft.jsch.KeyPair;
 
 import pt.lsts.imc.EntityState;
 import pt.lsts.imc.IMCMessage;
@@ -64,11 +80,16 @@ import pt.lsts.neptus.comm.manager.imc.ImcSystem;
 import pt.lsts.neptus.comm.manager.imc.ImcSystemsHolder;
 import pt.lsts.neptus.comm.ssh.SSHConnectionDialog;
 import pt.lsts.neptus.ftp.FtpDownloader;
+import pt.lsts.neptus.ftp.SftpDownloader;
+import pt.lsts.neptus.ftp.SftpDownloader.LoginFailure;
 import pt.lsts.neptus.i18n.I18n;
 import pt.lsts.neptus.loader.NeptusMain;
 import pt.lsts.neptus.messages.listener.MessageInfo;
 import pt.lsts.neptus.messages.listener.MessageListener;
 import pt.lsts.neptus.mra.NeptusMRA;
+import pt.lsts.neptus.util.GuiUtils;
+import pt.lsts.neptus.util.conf.ConfigFetch;
+import pt.lsts.neptus.util.conf.GeneralPreferences;
 import pt.lsts.neptus.util.llf.LogUtils;
 import pt.lsts.neptus.util.llf.LogUtils.LogValidity;
 
@@ -78,13 +99,32 @@ import pt.lsts.neptus.util.llf.LogUtils.LogValidity;
  */
 class LogsDownloaderWorkerUtil {
 
+    /** The scheme of the SFTP service announced by the systems (e.g. "sftp://lsts@10.0.10.210:22/") */
+    static final String SFTP_SCHEME = "sftp";
     static final String FTP_SCHEME = "ftp";
+    /** The prefix (case insensitive) of the keys tried first when the private key preference is a folder */
+    private static final String SFTP_KEY_NAME_PREFIX = "lsts";
+
+    /** Private key path to passphrase of the encrypted SFTP private keys, kept only in runtime (not saved to disk) */
+    private static final Map<String, String> sftpKeyPassphrases = new ConcurrentHashMap<>();
+    /** Private key paths found in the keys folder whose passphrase the user did not give (not asked again) */
+    private static final Set<String> sftpKeyPassphrasesDeclined = ConcurrentHashMap.newKeySet();
+    private static final Object SFTP_KEY_PASSPHRASE_ASK_LOCK = new Object();
 
     /**
-     * Server ("ftp://host:port") to {username, password} given by the user, kept only in runtime (not saved to
-     * disk)
+     * Server ("sftp://host:port" or "ftp://host:port") to {username, password} given by the user, kept only in
+     * runtime (not saved to disk)
      */
     private static final Map<String, String[]> keptCredentials = new ConcurrentHashMap<>();
+
+    /** SFTP servers ("sftp://host:port") for which the user chose FTP, kept only in runtime (not saved to disk) */
+    private static final Set<String> sftpDeclined = ConcurrentHashMap.newKeySet();
+
+    /** Where the last login URI (no password) that worked for each system server is kept */
+    private static final String LAST_LOGIN_PROPERTIES_FILE = ".cache/db/logs-downloader-login.properties";
+    private static final Object LAST_LOGIN_LOCK = new Object();
+    private static Properties lastLoginProperties = null;
+    private static File lastLoginPropertiesFile = null;
 
     /**
      * Progress of the connection attempts, to show to the user and to let him cancel them.
@@ -251,48 +291,76 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Same as {@link #getOrRenewFtpDownloader(String, LinkedHashMap, String, int, String, ConnectionProgress)}
-     * without progress.
+     * Same as
+     * {@link #getOrRenewFtpDownloader(String, LinkedHashMap, String, int, URI, String, boolean, ConnectionProgress)}
+     * with FTP fallback and without progress.
      */
     static FtpDownloader getOrRenewFtpDownloader(String serverKey, LinkedHashMap<String, FtpDownloader> ftpDownloaders,
-            String host, int port) throws Exception {
-        return getOrRenewFtpDownloader(serverKey, ftpDownloaders, host, port, null, null);
+            String host, int port, URI sftpUri, String systemName) throws Exception {
+        return getOrRenewFtpDownloader(serverKey, ftpDownloaders, host, port, sftpUri, systemName, true, null);
     }
 
     /**
      * Gets the clientFtp with the connection renewed or create a new one connected. This is based on the key
      * (serverKey) and at the end stores in the ftpDownloaders.
      * 
-     * If not connected, logs in with the credentials given in runtime for the server and then anonymous. If the
-     * logins are refused or the user cancels (on the progress), the returned client is not connected (see
+     * If not connected:
+     * <ul>
+     * <li>with an SFTP URI (announced by the system or the last login that worked), tries SFTP with the private
+     * keys ({@link #getUsableSftpKeys()}) for the URI username and then with the credentials given in runtime for
+     * that server. If it fails and ftpFallback, goes to FTP;</li>
+     * <li>FTP with the credentials given in runtime for the server and then anonymous.</li>
+     * </ul>
+     * If all logins are refused or the user cancels (on the progress), the returned client is not connected (see
      * {@link #loginAskingUser}).
      * 
      * @param serverKey
      * @param ftpDownloaders
-     * @param host
-     * @param port
-     * @param systemName the system name, for the progress (can be {@code null})
+     * @param host the FTP host
+     * @param port the FTP port
+     * @param sftpUri the SFTP URI (e.g. "sftp://lsts@10.0.10.210:22/"), {@code null} for FTP only
+     * @param systemName the system name, for the login dialogs and the last login cache
+     * @param ftpFallback if FTP is tried when the SFTP login fails (if not, the not connected SFTP client is
+     *            returned for the user to choose)
      * @param progress to show the attempts and cancel them (can be {@code null})
      * @return
-     * @throws Exception if not able to connect
+     * @throws Exception if not able to connect to the FTP
      */
     static FtpDownloader getOrRenewFtpDownloader(String serverKey, LinkedHashMap<String, FtpDownloader> ftpDownloaders,
-            String host, int port, String systemName, ConnectionProgress progress) throws Exception {
-        FtpDownloader ftpDwnldr = ftpDownloaders.get(serverKey);
-        if (ftpDwnldr != null) {
-            if (isSameServer(ftpDwnldr, host, port)) {
-                if (ftpDwnldr.isAlive())
-                    return ftpDwnldr;
-            }
-            else {
-                // Other server (e.g. the system changed), not renewed with its login
-                closeQuietly(ftpDwnldr);
-                ftpDownloaders.remove(serverKey);
-            }
-        }
-        ftpDwnldr = loginWithFtp(host, port, getCredentialsName(systemName, serverKey), progress);
-        ftpDownloaders.put(serverKey, ftpDwnldr);
+            String host, int port, URI sftpUri, String systemName, boolean ftpFallback, ConnectionProgress progress)
+            throws Exception {
+        FtpDownloader ftpDwnldr = getOrRenewFtpDownloader(ftpDownloaders.get(serverKey), host, port, sftpUri,
+                systemName, serverKey, ftpFallback, progress);
+        ftpDownloaders.put(serverKey, ftpDwnldr); // Even if null is added
         return ftpDwnldr;
+    }
+
+    private static FtpDownloader getOrRenewFtpDownloader(FtpDownloader clientFtp, String host, int port,
+            URI sftpUri, String systemName, String serverKey, boolean ftpFallback, ConnectionProgress progress)
+            throws Exception {
+        if (sftpUri != null && sftpDeclined.contains(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(),
+                getSftpPort(sftpUri))))
+            sftpUri = null; // The user chose FTP for this server
+
+        if (clientFtp != null) {
+            boolean sftpClient = clientFtp instanceof SftpDownloader;
+            // Only reused on its server (e.g. not if the system changed, its login is not used on other), and an
+            // FTP client from a fallback is not reused when the user asks (SFTP is tried again)
+            boolean reusable = isClientFor(clientFtp, host, port, sftpUri)
+                    && (sftpClient || sftpUri == null || ftpFallback);
+            if (reusable && clientFtp.isAlive())
+                return clientFtp;
+            closeQuietly(clientFtp);
+        }
+
+        String name = getCredentialsName(systemName, serverKey);
+        if (sftpUri != null) {
+            SftpDownloader sftp = loginWithSftp(sftpUri, name, progress);
+            if (sftp.isConnected() || isCanceled(progress) || !ftpFallback)
+                return sftp;
+        }
+
+        return loginWithFtp(host, port, name, progress);
     }
 
     /**
@@ -300,6 +368,16 @@ class LogsDownloaderWorkerUtil {
      */
     private static boolean isSameServer(FtpDownloader client, String host, int port) {
         return client.getHost() != null && client.getHost().equalsIgnoreCase(host) && client.getPort() == port;
+    }
+
+    /**
+     * @return if the client is for the server: an SFTP one for the SFTP URI host and port, an FTP one for the host
+     *         and port
+     */
+    private static boolean isClientFor(FtpDownloader client, String host, int port, URI sftpUri) {
+        if (client instanceof SftpDownloader)
+            return sftpUri != null && isSameServer(client, sftpUri.getHost(), getSftpPort(sftpUri));
+        return isSameServer(client, host, port);
     }
 
     private static void closeQuietly(FtpDownloader client) {
@@ -312,10 +390,41 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Logs in with the credentials given in runtime for the server and then anonymous.
+     * Logs in by SFTP with the private keys for the URI username and then with the credentials given in runtime
+     * for the server (both skipped if the server does not answer).
+     * 
+     * @return the client, not connected if the login failed (see {@link SftpDownloader#getLastLoginFailure()})
+     */
+    private static SftpDownloader loginWithSftp(URI sftpUri, String name,
+            ConnectionProgress progress) throws Exception {
+        String host = sftpUri.getHost();
+        int port = getSftpPort(sftpUri);
+        String username = sftpUri.getUserInfo();
+
+        LinkedHashMap<File, String> keys = getUsableSftpKeys();
+        if (username != null && !username.isEmpty() && !keys.isEmpty() && !isCanceled(progress)) {
+            note(progress, I18n.textf("%name: SFTP %user@%host:%port (private keys)", name, username, host, port));
+            SftpDownloader sftp = newSftpDownloader(sftpUri, username, null, keys);
+            if (sftp.renewClient() || sftp.getLastLoginFailure() == LoginFailure.UNREACHABLE)
+                return sftp;
+        }
+
+        String[] kept = keptCredentials.get(getCredentialsKey(SFTP_SCHEME, host, port));
+        if (kept != null && !isCanceled(progress)) {
+            note(progress, I18n.textf("%name: SFTP %user@%host:%port", name, kept[0], host, port));
+            SftpDownloader sftp = newSftpDownloader(sftpUri, kept[0], kept[1], null);
+            sftp.renewClient();
+            return sftp;
+        }
+
+        return newSftpDownloader(sftpUri, username, null, null); // Not connected
+    }
+
+    /**
+     * Logs in by FTP with the credentials given in runtime for the server and then anonymous.
      * 
      * @return the client, not connected if the login was refused
-     * @throws Exception if not able to connect
+     * @throws Exception if not able to connect to the FTP
      */
     private static FtpDownloader loginWithFtp(String host, int port, String name, ConnectionProgress progress)
             throws Exception {
@@ -336,27 +445,80 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * For when {@link #getOrRenewFtpDownloader} did not log in, on user actions: asks the credentials until the
-     * login succeeds or the user cancels (on the dialog or on the progress). The credentials are kept for the
-     * server only in runtime (not saved to disk). At the end the client is stored in the ftpDownloaders.
+     * For when {@link #getOrRenewFtpDownloader} did not connect, on user actions:
+     * <ul>
+     * <li>if SFTP was tried, asks the SFTP credentials (unless the server did not answer). If not logged in,
+     * informs the user and asks if FTP is to be used (if so, SFTP is not tried again for the server until Neptus
+     * restarts);</li>
+     * <li>if the FTP refused the login, asks the FTP credentials.</li>
+     * </ul>
+     * Asks until the login succeeds or the user cancels (on the dialogs or on the progress). The credentials are
+     * kept for the server only in runtime (not saved to disk). At the end the client is stored in the
+     * ftpDownloaders.
      * 
      * @param serverKey the server of the system ({@link LogsDownloaderWorker#SERVER_MAIN} or
      *            {@link LogsDownloaderWorker#SERVER_CAM})
      * @param ftpDownloaders
-     * @param host
-     * @param port
-     * @param systemName the system name, for the login dialog
-     * @param parent the parent window for the dialog
+     * @param notConnected the client not connected from {@link #getOrRenewFtpDownloader}
+     * @param host the FTP host
+     * @param port the FTP port
+     * @param sftpUri the SFTP URI used ({@code null} if FTP only)
+     * @param systemName the system name, for the login dialogs and the last login cache
+     * @param parent the parent window for the dialogs
      * @param progress to show the attempts and cancel them (can be {@code null})
      * @return the connected client
-     * @throws Exception if cancelled or not able to connect
+     * @throws Exception if not logged in
      */
     static FtpDownloader loginAskingUser(String serverKey, LinkedHashMap<String, FtpDownloader> ftpDownloaders,
-            String host, int port, String systemName, Window parent, ConnectionProgress progress) throws Exception {
-        FtpDownloader client = askFtpCredentials(host, port, getCredentialsName(systemName, serverKey), parent,
-                progress);
+            FtpDownloader notConnected, String host, int port, URI sftpUri, String systemName, Window parent,
+            ConnectionProgress progress) throws Exception {
+        String name = getCredentialsName(systemName, serverKey);
+        FtpDownloader client = notConnected;
+
+        if (notConnected instanceof SftpDownloader && sftpUri != null) {
+            boolean unreachable = ((SftpDownloader) notConnected).getLastLoginFailure() == LoginFailure.UNREACHABLE;
+            client = unreachable ? null : askSftpCredentials(sftpUri, name, parent, progress);
+            if (client == null) {
+                if (isCanceled(progress) || !askToUseFtp(name, sftpUri, unreachable, host, port, parent))
+                    throw new IOException("SFTP login to '" + name + "' failed and FTP not chosen");
+                sftpDeclined.add(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(), getSftpPort(sftpUri)));
+                client = loginWithFtp(host, port, name, progress);
+            }
+        }
+
+        if (!client.isConnected())
+            client = askFtpCredentials(host, port, name, parent, progress);
+
         ftpDownloaders.put(serverKey, client);
         return client;
+    }
+
+    /**
+     * Asks the SFTP credentials until logged in.
+     * 
+     * @return the connected client or {@code null} if cancelled
+     */
+    private static SftpDownloader askSftpCredentials(URI sftpUri, String name, Window parent,
+            ConnectionProgress progress) throws Exception {
+        String host = sftpUri.getHost();
+        int port = getSftpPort(sftpUri);
+        String credentialsKey = getCredentialsKey(SFTP_SCHEME, host, port);
+        String[] kept = keptCredentials.get(credentialsKey);
+        String username = kept != null ? kept[0] : sftpUri.getUserInfo();
+        while (!isCanceled(progress)) {
+            String[] ret = showLoginDialog(I18n.textf("SFTP Login %system", name), host, port, username, parent);
+            if (ret == null)
+                return null;
+
+            note(progress, I18n.textf("%name: SFTP %user@%host:%port", name, ret[0], host, port));
+            SftpDownloader sftp = newSftpDownloader(sftpUri, ret[0], ret[1], null);
+            if (sftp.renewClient()) {
+                keptCredentials.put(credentialsKey, ret);
+                return sftp;
+            }
+            username = ret[0];
+        }
+        return null;
     }
 
     /**
@@ -369,7 +531,9 @@ class LogsDownloaderWorkerUtil {
             ConnectionProgress progress) throws Exception {
         String credentialsKey = getCredentialsKey(FTP_SCHEME, host, port);
         String[] kept = keptCredentials.get(credentialsKey);
-        String username = kept != null ? kept[0] : null;
+        URI last = getLastLoginUri(name);
+        String username = kept != null ? kept[0]
+                : last != null && FTP_SCHEME.equalsIgnoreCase(last.getScheme()) ? last.getUserInfo() : null;
         while (true) {
             if (isCanceled(progress))
                 throw new IOException("Connection cancelled for '" + name + "'");
@@ -385,6 +549,44 @@ class LogsDownloaderWorkerUtil {
             }
             username = ret[0];
         }
+    }
+
+    /**
+     * Informs the user that the SFTP login failed and asks if FTP is to be used (in the EDT).
+     * 
+     * @return if FTP is to be used
+     */
+    private static boolean askToUseFtp(String name, URI sftpUri, boolean unreachable, String host, int port,
+            Window parent) {
+        String reason = unreachable ? I18n.textf("%uri did not answer.", sftpUri)
+                : I18n.textf("Could not log in to %uri.", sftpUri);
+        String message = reason + "\n" + I18n.textf("Try to download the logs of %name by FTP (%host:%port)?", name,
+                host, port);
+        boolean[] result = new boolean[1];
+        Runnable show = () -> result[0] = JOptionPane.showConfirmDialog(parent, message,
+                I18n.textf("SFTP Login %system", name), JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE) == JOptionPane.YES_OPTION;
+        if (!runInEdt(show, "Error asking to use FTP for '" + name + "'"))
+            return false;
+        return result[0];
+    }
+
+    /**
+     * @return the client with the URI path as the logs folder (if only "/", the folder the login lands on, like
+     *         the FTP server root)
+     */
+    private static SftpDownloader newSftpDownloader(URI sftpUri, String username, String password,
+            Map<File, String> keys) throws Exception {
+        String path = sftpUri.getPath();
+        return new SftpDownloader(sftpUri.getHost(), getSftpPort(sftpUri), path == null ? "" : path, username,
+                password, keys);
+    }
+
+    /**
+     * @return the port of the SFTP URI ({@value SftpDownloader#DEFAULT_SFTP_PORT} if none)
+     */
+    private static int getSftpPort(URI sftpUri) {
+        return sftpUri.getPort() > 0 ? sftpUri.getPort() : SftpDownloader.DEFAULT_SFTP_PORT;
     }
 
     /**
@@ -404,19 +606,234 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Creates a new (not connected) client for a download like the one used for the listing (same server and
-     * login).
+     * @return the last login URI that worked for the system server name (see {@link #getCredentialsName}) or
+     *         {@code null} if none
+     */
+    static URI getLastLoginUri(String name) {
+        synchronized (LAST_LOGIN_LOCK) {
+            String value = getLastLoginProperties().getProperty(name);
+            if (value == null || value.trim().isEmpty())
+                return null;
+            try {
+                return new URI(value.trim());
+            }
+            catch (URISyntaxException e) {
+                NeptusLog.pub().warn("Ignoring the last login '" + value + "' of '" + name + "': " + e.getMessage());
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Saves the login URI of the client (no password) as the last that worked for the system server name (see
+     * {@link #getCredentialsName}).
+     */
+    static void rememberLogin(String name, FtpDownloader client) {
+        String uri = client.getLoginUri();
+        synchronized (LAST_LOGIN_LOCK) {
+            Properties properties = getLastLoginProperties();
+            if (uri.equals(properties.getProperty(name)))
+                return;
+            properties.setProperty(name, uri);
+            lastLoginPropertiesFile.getParentFile().mkdirs();
+            try (OutputStream out = new FileOutputStream(lastLoginPropertiesFile)) {
+                properties.store(out, "Logs downloader last login that worked for each system (no passwords)");
+            }
+            catch (IOException e) {
+                NeptusLog.pub().warn("Error saving the last login of '" + name + "': " + e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * @return the last logins (empty if the file does not exist yet, it is created on the first save)
+     */
+    private static Properties getLastLoginProperties() {
+        if (lastLoginProperties == null) {
+            File file = new File(ConfigFetch.resolvePathBasedOnConfigFile(LAST_LOGIN_PROPERTIES_FILE));
+            if (!file.exists()) {
+                File testFile = new File(ConfigFetch.resolvePathBasedOnConfigFile("../" + LAST_LOGIN_PROPERTIES_FILE));
+                if (testFile.exists())
+                    file = testFile;
+            }
+            lastLoginPropertiesFile = file;
+            lastLoginProperties = new Properties();
+            if (file.exists()) {
+                try (InputStream in = new FileInputStream(file)) {
+                    lastLoginProperties.load(in);
+                }
+                catch (IOException e) {
+                    NeptusLog.pub().warn("Error reading the logs downloader last logins from '" + file + "': "
+                            + e.getMessage());
+                }
+            }
+        }
+        return lastLoginProperties;
+    }
+
+    /**
+     * Creates a new (not connected) client for a download like the one used for the listing (same protocol,
+     * server and login).
      * 
      * @param listingFtp the client used for the listing (can be {@code null}, not used if for other server)
      * @param host the FTP host
      * @param port the FTP port
+     * @param sftpUri the SFTP URI of the server ({@code null} if FTP only)
      * @return
      * @throws Exception
      */
-    static FtpDownloader createFtpDownloaderLike(FtpDownloader listingFtp, String host, int port) throws Exception {
-        if (listingFtp != null && isSameServer(listingFtp, host, port))
+    static FtpDownloader createFtpDownloaderLike(FtpDownloader listingFtp, String host, int port, URI sftpUri)
+            throws Exception {
+        if (listingFtp != null && isClientFor(listingFtp, host, port, sftpUri))
             return listingFtp.newLike();
         return new FtpDownloader(host, port, false);
+    }
+
+    /**
+     * @return the private key files from {@link GeneralPreferences#logsDownloaderSftpPrivateKey}: the file, or if
+     *         a folder all its files (not .pub) alphabetically, first the ones whose name starts with
+     *         {@value #SFTP_KEY_NAME_PREFIX} (case insensitive). The files that are not private keys (e.g.
+     *         known_hosts or config) are left out when loaded (see {@link #loadSftpKey(File)}).
+     */
+    private static List<File> getSftpKeyFiles() {
+        List<File> keys = new ArrayList<>();
+        File pref = GeneralPreferences.logsDownloaderSftpPrivateKey;
+        if (pref == null)
+            return keys;
+
+        if (pref.isFile()) {
+            keys.add(pref);
+        }
+        else if (pref.isDirectory()) {
+            File[] files = pref.listFiles(f -> f.isFile() && !f.getName().toLowerCase().endsWith(".pub"));
+            if (files != null) {
+                Arrays.sort(files, (f1, f2) -> {
+                    boolean p1 = f1.getName().toLowerCase().startsWith(SFTP_KEY_NAME_PREFIX);
+                    boolean p2 = f2.getName().toLowerCase().startsWith(SFTP_KEY_NAME_PREFIX);
+                    if (p1 != p2)
+                        return p1 ? -1 : 1;
+                    return f1.getName().compareToIgnoreCase(f2.getName());
+                });
+                keys.addAll(Arrays.asList(files));
+            }
+        }
+        return keys;
+    }
+
+    /**
+     * For the SFTP private keys ({@link #getSftpKeyFiles()}) that are encrypted and with unknown passphrase, asks
+     * it to the user until it decrypts the key or the user cancels. The passphrases are kept only in runtime (not
+     * saved to disk). If cancelled for a key found in the keys folder it is not asked again (a key file set in
+     * the preference is asked again on the next user action).
+     * 
+     * @param parent the parent window for the dialog
+     * @param askUser if the user can be asked for the passphrases (only on user actions)
+     */
+    static void askSftpKeyPassphrasesIfNeeded(Window parent, boolean askUser) {
+        if (!askUser)
+            return;
+
+        boolean keysFolder = GeneralPreferences.logsDownloaderSftpPrivateKey != null
+                && GeneralPreferences.logsDownloaderSftpPrivateKey.isDirectory();
+        synchronized (SFTP_KEY_PASSPHRASE_ASK_LOCK) {
+            for (File key : getSftpKeyFiles()) {
+                String path = key.getAbsolutePath();
+                if (sftpKeyPassphrases.containsKey(path) || sftpKeyPassphrasesDeclined.contains(path))
+                    continue;
+
+                KeyPair keyPair = loadSftpKey(key);
+                if (keyPair == null)
+                    continue;
+                try {
+                    if (!keyPair.isEncrypted())
+                        continue;
+
+                    String label = I18n.text("Passphrase");
+                    while (true) {
+                        String passphrase = showSftpKeyPassphraseDialog(key, label, parent);
+                        if (passphrase == null || passphrase.isEmpty()) { // Cancelled
+                            if (keysFolder)
+                                sftpKeyPassphrasesDeclined.add(path);
+                            break;
+                        }
+                        if (keyPair.decrypt(passphrase)) {
+                            sftpKeyPassphrases.put(path, passphrase);
+                            break;
+                        }
+                        label = I18n.text("Wrong passphrase");
+                    }
+                }
+                finally {
+                    keyPair.dispose();
+                }
+            }
+        }
+    }
+
+    /**
+     * @return the SFTP private keys ({@link #getSftpKeyFiles()}) not encrypted or with the passphrase known, as
+     *         key file to passphrase ({@code null} if not encrypted)
+     */
+    private static LinkedHashMap<File, String> getUsableSftpKeys() {
+        LinkedHashMap<File, String> usable = new LinkedHashMap<>();
+        for (File key : getSftpKeyFiles()) {
+            String passphrase = sftpKeyPassphrases.get(key.getAbsolutePath());
+            if (passphrase != null) {
+                usable.put(key, passphrase);
+                continue;
+            }
+
+            KeyPair keyPair = loadSftpKey(key);
+            if (keyPair == null)
+                continue;
+            if (!keyPair.isEncrypted())
+                usable.put(key, null);
+            keyPair.dispose();
+        }
+        return usable;
+    }
+
+    /**
+     * @return the private key or {@code null} if not loaded (only warned if it is the file set in the preference,
+     *         the other files of a keys folder may not be keys)
+     */
+    private static KeyPair loadSftpKey(File privateKey) {
+        try {
+            return KeyPair.load(new JSch(), privateKey.getAbsolutePath());
+        }
+        catch (JSchException e) {
+            String msg = "Error loading the SFTP private key '" + privateKey + "': " + e.getMessage();
+            if (privateKey.equals(GeneralPreferences.logsDownloaderSftpPrivateKey))
+                NeptusLog.pub().warn(msg);
+            else
+                NeptusLog.pub().debug(msg);
+            return null;
+        }
+    }
+
+    /**
+     * Shows the private key passphrase dialog in the EDT.
+     * 
+     * @return the passphrase or {@code null} if cancelled
+     */
+    private static String showSftpKeyPassphraseDialog(File privateKey, String label, Window parent) {
+        String[] result = new String[1];
+        Runnable show = () -> result[0] = GuiUtils.askSecretCredentials(parent,
+                I18n.textf("SFTP Private Key %file", privateKey.getAbsolutePath()), label, "");
+
+        if (SwingUtilities.isEventDispatchThread()) {
+            show.run();
+        }
+        else {
+            try {
+                SwingUtilities.invokeAndWait(show);
+            }
+            catch (Exception e) {
+                NeptusLog.pub().warn("Error asking the SFTP private key passphrase: " + e.getMessage());
+                return null;
+            }
+        }
+        return result[0];
     }
 
     /**
@@ -553,4 +970,13 @@ class LogsDownloaderWorkerUtil {
         return null;
     }
 
+
+    /**
+     * To test the login dialog.
+     */
+    public static void main(String[] args) {
+        String[] ret = showLoginDialog("SFTP Login lauv-xplore-1", "10.0.10.80", SftpDownloader.DEFAULT_SFTP_PORT,
+                "lsts", null);
+        NeptusLog.pub().info("Entered: " + (ret == null ? "cancelled" : ret[0] + " / " + ret[1]));
+    }
 }

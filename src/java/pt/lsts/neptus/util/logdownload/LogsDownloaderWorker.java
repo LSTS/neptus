@@ -111,6 +111,7 @@ public class LogsDownloaderWorker {
 
     private String host = "127.0.0.1";
     private int port = DEFAULT_PORT;
+    private volatile URI sftpUri = null;
 
     private String dirBaseToStoreFiles = "log/downloaded";
 
@@ -410,12 +411,26 @@ public class LogsDownloaderWorker {
     }
 
     /**
+     * @return the SFTP service announced by the system (e.g. "sftp://lsts@10.0.10.210:22/") or {@code null}
+     */
+    public URI getSftpUri() {
+        return sftpUri;
+    }
+
+    /**
+     * @param sftpUri the SFTP service announced by the system for the main server, {@code null} if none
+     */
+    public void setSftpUri(URI sftpUri) {
+        this.sftpUri = sftpUri;
+    }
+
+    /**
      * Chooses the service to use from the ones announced by the system (e.g. {@code
-     * sys.getServiceProvided("ftp", "*")}), each like "ftp://10.0.10.210:30021/" (with the ending "/" to be
+     * sys.getServiceProvided("sftp", "*")}), each like "sftp://lsts@10.0.10.210:22/" (with the ending "/" to be
      * seen as a service).
      * 
      * @param uris the announced services (can be {@code null})
-     * @param preferredHost the host to prefer (e.g. the system one)
+     * @param preferredHost the host to prefer (e.g. the system or the FTP one)
      * @return the one with the preferredHost, or the first, or {@code null} if none
      */
     public static URI chooseServiceUri(List<URI> uris, String preferredHost) {
@@ -423,6 +438,21 @@ public class LogsDownloaderWorker {
             return null;
         return uris.stream().filter(uri -> uri.getHost() != null && uri.getHost().equalsIgnoreCase(preferredHost))
                 .findFirst().orElse(uris.get(0));
+    }
+
+    /**
+     * Return the SFTP URI to use for the serverKey: the one announced (main server only) or else the last one
+     * that worked (see {@link LogsDownloaderWorkerUtil#getLastLoginUri(String)}).
+     *
+     * @param serverKey
+     * @return the SFTP URI or {@code null} to use only FTP
+     */
+    URI getSftpUriFor(String serverKey) {
+        if (SERVER_MAIN.equals(serverKey) && sftpUri != null)
+            return sftpUri;
+        URI last = LogsDownloaderWorkerUtil.getLastLoginUri(
+                LogsDownloaderWorkerUtil.getCredentialsName(getLogLabel(), serverKey));
+        return last != null && LogsDownloaderWorkerUtil.SFTP_SCHEME.equalsIgnoreCase(last.getScheme()) ? last : null;
     }
 
     public String getLogLabel() {
@@ -594,7 +624,7 @@ public class LogsDownloaderWorker {
             String host = getHostFor(serverKey); // lfx.getHost();
             int port = getPortFor(serverKey); // this.port;
             FtpDownloader ftpDownloader = LogsDownloaderWorkerUtil.createFtpDownloaderLike(ftpDownloaders.get(serverKey),
-                    host, port);
+                    host, port, getSftpUriFor(serverKey));
 
             if (lfx.isDirectory()) {
                 HashMap<String, FTPFile> directoryContentsList = new LinkedHashMap<>();
@@ -791,7 +821,8 @@ public class LogsDownloaderWorker {
                                 try {
                                     FtpDownloader ftp = null;
                                     try {
-                                        ftp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey, ftpDownloaders, getHostFor(host), getPortFor(host));
+                                        ftp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey, ftpDownloaders, getHostFor(host), getPortFor(host),
+                                                getSftpUriFor(serverKey), getLogLabel());
                                     }
                                     catch (Exception e) {
                                         NeptusLog.pub().error("Error connecting to FTP deleting from '" + host + "@" + port +
@@ -819,13 +850,14 @@ public class LogsDownloaderWorker {
     private boolean deleteLogFolderFromServerWorker(String serverKey, String path, boolean isDirectory) {
         String host = getHostFor(serverKey);
         int port = getPortFor(serverKey);
-        NeptusLog.pub().info("FTP deleting from '" + host + "@" + port + "'" +
+        NeptusLog.pub().info("Deleting from '" + host + "@" + port + "'" +
                 (isDirectory ? " folder " : " file ") + "'" + path + "'");
         boolean ret = false;
         try {
             FtpDownloader ftp = null;
             try {
-                ftp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey, ftpDownloaders, host, port);
+                ftp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey, ftpDownloaders, host, port,
+                        getSftpUriFor(serverKey), getLogLabel());
             }
             catch (Exception e) {
                 NeptusLog.pub().error("Error connecting to FTP deleting from '" + host + "@" + port + "'" +
