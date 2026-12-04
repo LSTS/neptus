@@ -407,10 +407,13 @@ public class SftpDownloader extends FtpDownloader {
     }
 
     /**
-     * Gives the password to the password and keyboard-interactive logins (no other prompts).
+     * Gives the password to the password and keyboard-interactive logins (no other prompts), only once each: if
+     * refused, the login fails at once instead of retrying the same password until the server disconnects ("Too
+     * many authentication failures").
      */
     private static class PasswordUserInfo implements UserInfo, UIKeyboardInteractive {
         private final String password;
+        private boolean keyboardInteractivePrompted = false;
 
         PasswordUserInfo(String password) {
             this.password = password;
@@ -423,7 +426,7 @@ public class SftpDownloader extends FtpDownloader {
 
         @Override
         public boolean promptPassword(String message) {
-            return true;
+            return false; // Already given with Session.setPassword, asked again only after a refusal
         }
 
         @Override
@@ -449,6 +452,9 @@ public class SftpDownloader extends FtpDownloader {
         @Override
         public String[] promptKeyboardInteractive(String destination, String name, String instruction,
                 String[] prompt, boolean[] echo) {
+            if (keyboardInteractivePrompted)
+                return null; // Cancels this method
+            keyboardInteractivePrompted = true;
             String[] answers = new String[prompt.length];
             for (int i = 0; i < prompt.length; i++)
                 answers[i] = echo[i] ? "" : password;
