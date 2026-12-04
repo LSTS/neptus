@@ -106,6 +106,9 @@ class LogsDownloaderWorkerGUI {
     JLabel hostLabel = null;
     JLabel portLabel = null;
     JLabel logLabelLabel = null;
+    JLabel connectionLabel = null;
+    JLabel connectionInfoLabel = null;
+    JButton changeLoginButton = null;
     MessagePanel msgPanel = null;
     JXLabel logFoldersListLabel = null;
     JPanel logFoldersHeaderPanel = null;
@@ -358,6 +361,12 @@ class LogsDownloaderWorkerGUI {
         logLabelField = new JTextField(40);
         logLabelField.setText(worker.getLogLabel());
         logLabelField.setToolTipText(I18n.text("This will dictate the directory where the logs will go."));
+        connectionLabel = new JLabel(I18n.text("Connection: "));
+        connectionInfoLabel = new JLabel(""); // Filled by the worker (updateConnectionInfo)
+        connectionInfoLabel.setToolTipText(I18n.text("The login in use for each server."));
+        changeLoginButton = new JButton(I18n.text("Change login..."));
+        changeLoginButton.setToolTipText(I18n.text("Log in to the main server with other credentials."));
+        changeLoginButton.addActionListener(e -> worker.changeLogin());
 
         // Config Panel Setup
         configCollapsiblePanel = new JXCollapsiblePane();
@@ -382,7 +391,10 @@ class LogsDownloaderWorkerGUI {
                 .addGroup(
                         layoutCfg.createSequentialGroup().addComponent(hostLabel).addComponent(hostField)
                         .addComponent(portLabel).addComponent(portField))
-                        .addGroup(layoutCfg.createSequentialGroup().addComponent(logLabelLabel).addComponent(logLabelField)));
+                        .addGroup(layoutCfg.createSequentialGroup().addComponent(logLabelLabel).addComponent(logLabelField))
+                        .addGroup(layoutCfg.createSequentialGroup().addComponent(connectionLabel)
+                                .addComponent(connectionInfoLabel, 0, GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
+                                .addComponent(changeLoginButton)));
         layoutCfg.setVerticalGroup(layoutCfg
                 .createSequentialGroup()
                 .addGroup(
@@ -390,9 +402,12 @@ class LogsDownloaderWorkerGUI {
                         .addComponent(hostField).addComponent(portLabel).addComponent(portField))
                         .addGroup(
                                 layoutCfg.createParallelGroup(GroupLayout.Alignment.LEADING).addComponent(logLabelLabel)
-                                .addComponent(logLabelField)));
+                                .addComponent(logLabelField))
+                        .addGroup(
+                                layoutCfg.createParallelGroup(GroupLayout.Alignment.CENTER).addComponent(connectionLabel)
+                                .addComponent(connectionInfoLabel).addComponent(changeLoginButton)));
         layoutCfg.linkSize(SwingConstants.VERTICAL, hostLabel, hostField, portLabel, portField, logLabelLabel, logLabelField);
-        layoutCfg.linkSize(SwingConstants.HORIZONTAL,  logLabelLabel, hostLabel);
+        layoutCfg.linkSize(SwingConstants.HORIZONTAL,  logLabelLabel, hostLabel, connectionLabel);
     }
     
     private void initializeMainPanel() {

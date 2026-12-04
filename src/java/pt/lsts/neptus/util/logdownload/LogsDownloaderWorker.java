@@ -393,6 +393,7 @@ public class LogsDownloaderWorker {
     public void setHost(String host) {
         this.host = host;
         gui.hostField.setText(host);
+        updateConnectionInfo();
     }
 
     /**
@@ -408,6 +409,7 @@ public class LogsDownloaderWorker {
     public void setPort(int port) {
         this.port = port;
         gui.portField.setText("" + port);
+        updateConnectionInfo();
     }
 
     /**
@@ -422,6 +424,105 @@ public class LogsDownloaderWorker {
      */
     public void setSftpUri(URI sftpUri) {
         this.sftpUri = sftpUri;
+        updateConnectionInfo();
+    }
+
+    /**
+     * @return for each server, the login in use (e.g. "main: SFTP lsts@10.0.10.210:22") or, if the main is not
+     *         connected, the one to be tried
+     */
+    String getConnectionInfo() {
+        String mainHost = getHost();
+        if (mainHost == null || mainHost.isEmpty())
+            return "";
+        StringBuilder sb = new StringBuilder();
+        for (String serverKey : serversList) {
+            FtpDownloader client = ftpDownloaders.get(serverKey);
+            String text;
+            if (client != null && client.isConnected()) {
+                text = LogsDownloaderWorkerUtil.getLoginText(client);
+            }
+            else if (!SERVER_MAIN.equals(serverKey)) {
+                continue; // The others (e.g. cam) may not exist (and their host is not computed here)
+            }
+            else {
+                URI sUri = getSftpUriFor(serverKey);
+                text = sUri != null
+                        ? "SFTP " + (sUri.getUserInfo() == null ? "" : sUri.getUserInfo() + "@") + sUri.getHost()
+                                + ":" + LogsDownloaderWorkerUtil.getSftpPort(sUri)
+                        : "FTP " + mainHost + ":" + getPortFor(serverKey);
+                text += " " + I18n.text("(not connected)");
+            }
+            if (sb.length() > 0)
+                sb.append("    ");
+            sb.append(serverKey).append(": ").append(text);
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Updates the connection shown in the configuration panel. Done in the thread pool because the clients may be
+     * busy (e.g. logging in) and then in the EDT.
+     */
+    void updateConnectionInfo() {
+        if (gui == null || gui.connectionInfoLabel == null || threadScheduledPool == null
+                || threadScheduledPool.isShutdown())
+            return;
+        threadScheduledPool.execute(() -> {
+            String text = getConnectionInfo();
+            SwingUtilities.invokeLater(() -> gui.connectionInfoLabel.setText(text));
+        });
+    }
+
+    /**
+     * Asks the user for other credentials for the main server (SFTP if announced, else FTP) and, if the login
+     * succeeds, lists the logs with it (see {@link LogsDownloaderWorkerUtil#changeLogin}). Runs out of the EDT.
+     */
+    void changeLogin() {
+        Thread thread = new Thread(() -> {
+            String serverKey = SERVER_MAIN;
+            String host = getHostFor(serverKey);
+            if (host == null || host.isEmpty())
+                return;
+            // The attempts are shown on the list progress bar (if not listing, that uses it)
+            LogsDownloaderWorkerUtil.ConnectionProgress progress = new LogsDownloaderWorkerUtil.ConnectionProgress() {
+                @Override
+                public void note(String text) {
+                    SwingUtilities.invokeLater(() -> {
+                        if (gui.downloadListButton.getState())
+                            return;
+                        gui.listHandlingProgressBar.setIndeterminate(true);
+                        gui.listHandlingProgressBar.setString(text);
+                    });
+                }
+
+                @Override
+                public boolean isCanceled() {
+                    return false; // Cancelled on the login dialog
+                }
+            };
+            FtpDownloader client = null;
+            try {
+                client = LogsDownloaderWorkerUtil.changeLogin(serverKey, ftpDownloaders, host,
+                        getPortFor(serverKey), getSftpUriFor(serverKey), getLogLabel(), gui.frame, progress);
+            }
+            finally {
+                FtpDownloader fClient = client;
+                SwingUtilities.invokeLater(() -> {
+                    if (gui.downloadListButton.getState())
+                        return;
+                    gui.listHandlingProgressBar.setIndeterminate(false);
+                    gui.listHandlingProgressBar.setString(fClient != null
+                            ? I18n.textf("Logged in: %login", LogsDownloaderWorkerUtil.getLoginText(fClient))
+                            : "");
+                    if (fClient != null) // The list
+                        gui.downloadListButton.doClick();
+                });
+            }
+            updateConnectionInfo();
+        }, LogsDownloaderWorker.class.getSimpleName() + " change login");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /**
@@ -465,6 +566,7 @@ public class LogsDownloaderWorker {
     public void setLogLabel(String logLabel) {
         this.logLabel = logLabel;
         gui.logLabelField.setText(logLabel);
+        updateConnectionInfo();
         if (!gui.frameIsExternalControlled)
             gui.frame.setTitle(DEFAULT_TITLE + " - " + logLabel);
     }

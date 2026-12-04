@@ -390,8 +390,9 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Logs in by SFTP with the credentials given in runtime for the server (the user choice) and then with the
-     * private keys for the URI username (skipped if the server does not answer).
+     * Logs in by SFTP with the credentials given in runtime for the server (the user choice, e.g. with
+     * {@link #changeLogin}) and then with the private keys for the URI username (skipped if the server does not
+     * answer).
      *
      * @return the client, not connected if the login failed (see {@link SftpDownloader#getLastLoginFailure()})
      */
@@ -418,6 +419,66 @@ class LogsDownloaderWorkerUtil {
         }
 
         return newSftpDownloader(sftpUri, username, null, null); // Not connected
+    }
+
+    /**
+     * Asks the user for other credentials for the server (SFTP if sftpUri, else FTP), even if already logged in.
+     * If the login succeeds, the client replaces the one in the ftpDownloaders (closed), the credentials are kept
+     * in runtime (tried first on the next logins, see {@link #loginWithSftp}) and the login is remembered. If the
+     * user cancels, nothing changes.
+     *
+     * @param serverKey
+     * @param ftpDownloaders
+     * @param host the FTP host
+     * @param port the FTP port
+     * @param sftpUri the SFTP URI ({@code null} for FTP)
+     * @param systemName the system name, for the login dialogs and the last login cache
+     * @param parent the parent window for the dialogs
+     * @param progress to show the attempts (can be {@code null})
+     * @return the connected client or {@code null} if cancelled
+     */
+    static FtpDownloader changeLogin(String serverKey, LinkedHashMap<String, FtpDownloader> ftpDownloaders,
+            String host, int port, URI sftpUri, String systemName, Window parent, ConnectionProgress progress) {
+        String name = getCredentialsName(systemName, serverKey);
+        FtpDownloader client;
+        try {
+            if (sftpUri != null) {
+                client = askSftpCredentials(sftpUri, name, parent, progress);
+                if (client != null)
+                    sftpDeclined.remove(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(), getSftpPort(sftpUri)));
+            }
+            else {
+                client = askFtpCredentials(host, port, name, parent, progress);
+            }
+        }
+        catch (Exception e) {
+            NeptusLog.pub().info("Login change for '" + name + "' not done: " + e.getMessage());
+            client = null;
+        }
+        if (client == null)
+            return null;
+
+        FtpDownloader old = ftpDownloaders.put(serverKey, client);
+        if (old != null && old != client)
+            closeQuietly(old);
+        rememberLogin(name, client);
+        return client;
+    }
+
+    /**
+     * @return the client protocol, user, host and port to show (e.g. "SFTP lsts@10.0.10.210:22"), never the
+     *         password
+     */
+    static String getLoginText(FtpDownloader client) {
+        try {
+            URI uri = new URI(client.getLoginUri());
+            String user = uri.getUserInfo();
+            return uri.getScheme().toUpperCase() + " " + (user == null || user.isEmpty() ? "" : user + "@")
+                    + uri.getHost() + ":" + uri.getPort();
+        }
+        catch (URISyntaxException e) {
+            return client.getHost() + ":" + client.getPort();
+        }
     }
 
     /**
@@ -585,7 +646,7 @@ class LogsDownloaderWorkerUtil {
     /**
      * @return the port of the SFTP URI ({@value SftpDownloader#DEFAULT_SFTP_PORT} if none)
      */
-    private static int getSftpPort(URI sftpUri) {
+    static int getSftpPort(URI sftpUri) {
         return sftpUri.getPort() > 0 ? sftpUri.getPort() : SftpDownloader.DEFAULT_SFTP_PORT;
     }
 
@@ -610,6 +671,8 @@ class LogsDownloaderWorkerUtil {
      *         {@code null} if none
      */
     static URI getLastLoginUri(String name) {
+        if (name == null) // System not known yet
+            return null;
         synchronized (LAST_LOGIN_LOCK) {
             String value = getLastLoginProperties().getProperty(name);
             if (value == null || value.trim().isEmpty())

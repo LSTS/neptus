@@ -405,6 +405,9 @@ class LogsDownloaderWorkerActions {
                 NeptusLog.pub().error(msg);
             worker.serverAvailabilityForListing.remove(serverKey);
         }
+        finally {
+            worker.updateConnectionInfo();
+        }
         return retList;
     }
 
