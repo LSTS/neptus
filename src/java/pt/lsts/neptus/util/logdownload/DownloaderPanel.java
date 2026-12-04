@@ -786,9 +786,13 @@ public class DownloaderPanel extends JXPanel implements ActionListener {
             }
         }
         catch (Exception ex) {
-            if (!stopping)
-                NeptusLog.pub().warn(ex, ex);
-            
+            if (!stopping) {
+                if (ex instanceof IOException) // Expected (e.g. permission denied, connection lost), no stack trace
+                    NeptusLog.pub().warn("Download of '" + uri + "' failed: " + ex.getMessage());
+                else
+                    NeptusLog.pub().warn(ex, ex);
+            }
+
             if (ex.getMessage() != null && ex.getMessage().startsWith("Timeout waiting for connection")) {
                 isOnTimeout = true;
                 getProgressBar().setString(" " + I18n.text("Error:") + " " + ex.getMessage());
