@@ -640,9 +640,11 @@ class LogsDownloaderWorkerActions {
                                 serversLogFolders.get(serverKey).add(lFolder);
                         }
                     }
+                    catch (IOException e) {
+                        NeptusLog.pub().warn("Listing log '" + logDir + "' from " + serverKey + ": " + e.getMessage());
+                    }
                     catch (Exception e) {
-                        System.err.println(logDir);
-                        e.printStackTrace();
+                        NeptusLog.pub().error("Listing log '" + logDir + "' from " + serverKey, e);
                     }
                 }
             }

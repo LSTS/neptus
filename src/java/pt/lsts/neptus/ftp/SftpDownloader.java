@@ -39,6 +39,7 @@ import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.file.AccessDeniedException;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.LinkedHashMap;
@@ -277,10 +278,9 @@ public class SftpDownloader extends FtpDownloader {
         catch (SftpException e) {
             if (e.id == ChannelSftp.SSH_FX_NO_SUCH_FILE)
                 return new FTPFile[0];
-            if (e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED) { // e.g. folder created by DUNE with 0700
-                NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: no permission to list '" + path
-                        + "' as " + sftpUsername + " on " + getHost());
-                return new FTPFile[0];
+            if (e.id == ChannelSftp.SSH_FX_PERMISSION_DENIED) {
+                throw new AccessDeniedException(path, null, "no permission to list as " + sftpUsername + " on "
+                        + getHost());
             }
             throw new IOException("Error listing '" + path + "': " + e.getMessage(), e);
         }

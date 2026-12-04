@@ -35,6 +35,7 @@ package pt.lsts.neptus.ftp;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.SocketException;
+import java.nio.file.AccessDeniedException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 
@@ -279,8 +280,16 @@ public class FtpDownloader {
         for (FTPFile f : lstFiles) {
             if(f.isDirectory()) {
                 String workingDirectory = "/" + f.getName();
-                FTPFile[] files = listFiles(workingDirectory);
-                
+                FTPFile[] files;
+                try {
+                    files = listFiles(workingDirectory);
+                }
+                catch (AccessDeniedException e) {
+                    NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: skipping " + workingDirectory
+                            + ": " + e.getMessage());
+                    continue;
+                }
+
                 if(files.length == 0) {
                     NeptusLog.pub().warn(":: " + workingDirectory + " has 0 files. Deleting folder");
                     boolean deletionOfEmptyLogFolder = deleteFile(new String(workingDirectory.getBytes(), "ISO-8859-1"));
