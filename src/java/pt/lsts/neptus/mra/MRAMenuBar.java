@@ -546,7 +546,7 @@ public class MRAMenuBar {
         httpVehicleDownload.putValue(Action.SHORT_DESCRIPTION, I18n.text("Choose an active vehicle to download logs (FTP)") + ".");
 
 
-        httpDuneDownload = new AbstractAction(I18n.text("Download logs from location (FTP)"), ImageUtils.getScaledIcon(
+        httpDuneDownload = new AbstractAction(I18n.text("Download logs from location (SFTP/FTP)"), ImageUtils.getScaledIcon(
                 "images/buttons/web.png", 16, 16)) {
 
             @Override
