@@ -306,9 +306,9 @@ class LogsDownloaderWorkerUtil {
      * 
      * If not connected:
      * <ul>
-     * <li>with an SFTP URI (announced by the system or the last login that worked), tries SFTP with the private
-     * keys ({@link #getUsableSftpKeys()}) for the URI username and then with the credentials given in runtime for
-     * that server. If it fails and ftpFallback, goes to FTP;</li>
+     * <li>with an SFTP URI (announced by the system or the last login that worked), tries SFTP with the
+     * credentials given in runtime for that server and then with the private keys ({@link #getUsableSftpKeys()})
+     * for the URI username. If it fails and ftpFallback, goes to FTP;</li>
      * <li>FTP with the credentials given in runtime for the server and then anonymous.</li>
      * </ul>
      * If all logins are refused or the user cancels (on the progress), the returned client is not connected (see
@@ -390,9 +390,9 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Logs in by SFTP with the private keys for the URI username and then with the credentials given in runtime
-     * for the server (both skipped if the server does not answer).
-     * 
+     * Logs in by SFTP with the credentials given in runtime for the server (the user choice) and then with the
+     * private keys for the URI username (skipped if the server does not answer).
+     *
      * @return the client, not connected if the login failed (see {@link SftpDownloader#getLastLoginFailure()})
      */
     private static SftpDownloader loginWithSftp(URI sftpUri, String name,
@@ -401,18 +401,18 @@ class LogsDownloaderWorkerUtil {
         int port = getSftpPort(sftpUri);
         String username = sftpUri.getUserInfo();
 
-        LinkedHashMap<File, String> keys = getUsableSftpKeys();
-        if (username != null && !username.isEmpty() && !keys.isEmpty() && !isCanceled(progress)) {
-            note(progress, I18n.textf("%name: SFTP %user@%host:%port (private keys)", name, username, host, port));
-            SftpDownloader sftp = newSftpDownloader(sftpUri, username, null, keys);
-            if (sftp.renewClient() || sftp.getLastLoginFailure() == LoginFailure.UNREACHABLE)
-                return sftp;
-        }
-
         String[] kept = keptCredentials.get(getCredentialsKey(SFTP_SCHEME, host, port));
         if (kept != null && !isCanceled(progress)) {
             note(progress, I18n.textf("%name: SFTP %user@%host:%port", name, kept[0], host, port));
             SftpDownloader sftp = newSftpDownloader(sftpUri, kept[0], kept[1], null);
+            if (sftp.renewClient() || sftp.getLastLoginFailure() == LoginFailure.UNREACHABLE)
+                return sftp;
+        }
+
+        LinkedHashMap<File, String> keys = getUsableSftpKeys();
+        if (username != null && !username.isEmpty() && !keys.isEmpty() && !isCanceled(progress)) {
+            note(progress, I18n.textf("%name: SFTP %user@%host:%port (private keys)", name, username, host, port));
+            SftpDownloader sftp = newSftpDownloader(sftpUri, username, null, keys);
             sftp.renewClient();
             return sftp;
         }
