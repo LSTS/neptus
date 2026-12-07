@@ -40,6 +40,7 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -111,6 +112,8 @@ public class LogsDownloaderWorker {
 
     private String host = "127.0.0.1";
     private int port = DEFAULT_PORT;
+    /** The port the user chose for the main server (-1 if not chosen, see {@link #getConnectionPort()}) */
+    private int connectionPort = -1;
     private volatile URI sftpUri = null;
 
     private String dirBaseToStoreFiles = "log/downloaded";
@@ -353,7 +356,8 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * Return the port for the serverKey
+     * Return the FTP port for the serverKey ({@link #getPort()}, also the SFTP fallback). A port chosen by the user
+     * is tried first by SFTP and, if not an SSH server, by FTP (see {@link #getSftpUriFor(String)}).
      * 
      * @param serverKey
      * @return
@@ -391,24 +395,58 @@ public class LogsDownloaderWorker {
      * @param host
      */
     public void setHost(String host) {
+        if (this.host == null || !this.host.equalsIgnoreCase(host))
+            connectionPort = -1; // Other system, the port choice is not for it
         this.host = host;
         gui.hostField.setText(host);
-        updateConnectionInfo();
+        updateConnectionFields();
     }
 
     /**
-     * @return
+     * @return the FTP port (also the fallback if SFTP fails)
      */
     public int getPort() {
         return port;
     }
 
     /**
-     * @param port
+     * @param port the FTP port (e.g. the announced one), also the fallback if SFTP fails. The port field shows
+     *            the one to be connected to ({@link #getConnectionPort()}).
      */
     public void setPort(int port) {
         this.port = port;
-        gui.portField.setText("" + port);
+        updateConnectionFields();
+    }
+
+    /**
+     * @return the port to be connected to on the main server (the one shown in the port field): the one the user
+     *         chose, else the SFTP one if known (announced or last login), else the FTP one
+     */
+    public int getConnectionPort() {
+        if (connectionPort > 0)
+            return connectionPort;
+        URI known = getKnownSftpUriFor(SERVER_MAIN);
+        return known != null ? LogsDownloaderWorkerUtil.getSftpPort(known) : getPort();
+    }
+
+    /**
+     * Sets the port the user chose for the main server (from the port field, only if editable, e.g. on MRA). It
+     * is tried first by SFTP and, if not an SSH server, by FTP (see {@link #getSftpUriFor(String)}).
+     * 
+     * @param connectionPort
+     */
+    void setConnectionPort(int connectionPort) {
+        this.connectionPort = gui.portField.isEnabled() ? connectionPort : -1;
+        updateConnectionFields();
+    }
+
+    /**
+     * Updates the port field ({@link #getConnectionPort()}) and the connection shown.
+     */
+    private void updateConnectionFields() {
+        if (gui == null)
+            return;
+        gui.portField.setText("" + getConnectionPort());
         updateConnectionInfo();
     }
 
@@ -424,7 +462,7 @@ public class LogsDownloaderWorker {
      */
     public void setSftpUri(URI sftpUri) {
         this.sftpUri = sftpUri;
-        updateConnectionInfo();
+        updateConnectionFields();
     }
 
     /**
@@ -542,13 +580,41 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * Return the SFTP URI to use for the serverKey: the one announced (main server only) or else the last one
-     * that worked (see {@link LogsDownloaderWorkerUtil#getLastLoginUri(String)}).
+     * Return the SFTP URI to use for the serverKey. For the main server, if the user chose a port
+     * ({@link #setConnectionPort(int)}): the known one if on that host and port, else one on that port with the known
+     * user (if none, the user is asked for the login). If that port is not an SSH server, FTP is used on it. If
+     * not chosen, the known one ({@link #getKnownSftpUriFor(String)}).
      *
      * @param serverKey
      * @return the SFTP URI or {@code null} to use only FTP
      */
     URI getSftpUriFor(String serverKey) {
+        URI known = getKnownSftpUriFor(serverKey);
+        if (!SERVER_MAIN.equals(serverKey) || connectionPort <= 0)
+            return known;
+        if (known != null && connectionPort == LogsDownloaderWorkerUtil.getSftpPort(known)
+                && host != null && host.equalsIgnoreCase(known.getHost()))
+            return known;
+        if (host == null || host.isEmpty())
+            return null;
+        try {
+            String user = known != null ? known.getUserInfo() : null;
+            return new URI(LogsDownloaderWorkerUtil.SFTP_SCHEME, user, host, connectionPort, "/", null, null);
+        }
+        catch (URISyntaxException e) {
+            NeptusLog.pub().warn("Not able to use SFTP on '" + host + "': " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Return the SFTP URI known for the serverKey: the one announced (main server only) or else the last one
+     * that worked (see {@link LogsDownloaderWorkerUtil#getLastLoginUri(String)}).
+     *
+     * @param serverKey
+     * @return the SFTP URI or {@code null} if none
+     */
+    private URI getKnownSftpUriFor(String serverKey) {
         if (SERVER_MAIN.equals(serverKey) && sftpUri != null)
             return sftpUri;
         URI last = LogsDownloaderWorkerUtil.getLastLoginUri(
@@ -566,7 +632,7 @@ public class LogsDownloaderWorker {
     public void setLogLabel(String logLabel) {
         this.logLabel = logLabel;
         gui.logLabelField.setText(logLabel);
-        updateConnectionInfo();
+        updateConnectionFields();
         if (!gui.frameIsExternalControlled)
             gui.frame.setTitle(DEFAULT_TITLE + " - " + logLabel);
     }

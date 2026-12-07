@@ -356,7 +356,8 @@ class LogsDownloaderWorkerGUI {
         hostField.setText(worker.getHost());
         portLabel = new JLabel(I18n.text("Port: "));
         portField = new JTextField(5);
-        portField.setText("" + worker.getPort());
+        portField.setText("" + worker.getPort()); // Updated by the worker to the one to connect to
+        portField.setToolTipText(I18n.text("The port to connect to, tried first by SFTP and by FTP if not an SSH server."));
         logLabelLabel = new JLabel(I18n.text("System Label: "));
         logLabelField = new JTextField(40);
         logLabelField.setText(worker.getLogLabel());
@@ -553,12 +554,12 @@ class LogsDownloaderWorkerGUI {
 
         //host = hostField.getText();
         worker.setHost(hostField.getText());
-        // port = iPort;
-        worker.setPort(iPort);
         // logLabel = logLabelField.getText();
         worker.setLogLabel(logLabelField.getText());
         if ("".equalsIgnoreCase(worker.getLogLabel()))
             worker.setLogLabel(I18n.text("unknown")); //logLabel = I18n.text("unknown");
+        // The port to connect to (SFTP or FTP), after the host and label that decide the SFTP one known
+        worker.setConnectionPort(iPort);
         return true;
     }
 

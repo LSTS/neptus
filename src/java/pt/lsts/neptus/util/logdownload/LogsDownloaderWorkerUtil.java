@@ -306,9 +306,10 @@ class LogsDownloaderWorkerUtil {
      * 
      * If not connected:
      * <ul>
-     * <li>with an SFTP URI (announced by the system or the last login that worked), tries SFTP with the
-     * credentials given in runtime for that server and then with the private keys ({@link #getUsableSftpKeys()})
-     * for the URI username. If it fails and ftpFallback, goes to FTP;</li>
+     * <li>with an SFTP URI (announced by the system, the last login that worked or the port chosen by the user),
+     * tries SFTP with the credentials given in runtime for that server and then with the private keys
+     * ({@link #getUsableSftpKeys()}) for the URI username. If the server on the SFTP URI port is not an SSH one,
+     * goes to FTP on that port. If the login fails and ftpFallback, goes to FTP;</li>
      * <li>FTP with the credentials given in runtime for the server and then anonymous.</li>
      * </ul>
      * If all logins are refused or the user cancels (on the progress), the returned client is not connected (see
@@ -346,8 +347,10 @@ class LogsDownloaderWorkerUtil {
             boolean sftpClient = clientFtp instanceof SftpDownloader;
             // Only reused on its server (e.g. not if the system changed, its login is not used on other), and an
             // FTP client from a fallback is not reused when the user asks (SFTP is tried again)
+            boolean ftpOnSftpPort = !sftpClient && sftpUri != null
+                    && isSameServer(clientFtp, sftpUri.getHost(), getSftpPort(sftpUri));
             boolean reusable = isClientFor(clientFtp, host, port, sftpUri)
-                    && (sftpClient || sftpUri == null || ftpFallback);
+                    && (sftpClient || sftpUri == null || ftpFallback || ftpOnSftpPort);
             if (reusable && clientFtp.isAlive())
                 return clientFtp;
             closeQuietly(clientFtp);
@@ -356,6 +359,8 @@ class LogsDownloaderWorkerUtil {
         String name = getCredentialsName(systemName, serverKey);
         if (sftpUri != null) {
             SftpDownloader sftp = loginWithSftp(sftpUri, name, progress);
+            if (sftp.getLastLoginFailure() == LoginFailure.NOT_SSH && !isCanceled(progress))
+                return loginWithFtp(sftpUri.getHost(), getSftpPort(sftpUri), name, progress);
             if (sftp.isConnected() || isCanceled(progress) || !ftpFallback)
                 return sftp;
         }
@@ -372,12 +377,13 @@ class LogsDownloaderWorkerUtil {
 
     /**
      * @return if the client is for the server: an SFTP one for the SFTP URI host and port, an FTP one for the host
-     *         and port
+     *         and port or for the SFTP URI ones (if that port is FTP, see {@link LoginFailure#NOT_SSH})
      */
     private static boolean isClientFor(FtpDownloader client, String host, int port, URI sftpUri) {
+        boolean onSftpUri = sftpUri != null && isSameServer(client, sftpUri.getHost(), getSftpPort(sftpUri));
         if (client instanceof SftpDownloader)
-            return sftpUri != null && isSameServer(client, sftpUri.getHost(), getSftpPort(sftpUri));
-        return isSameServer(client, host, port);
+            return onSftpUri;
+        return onSftpUri || isSameServer(client, host, port);
     }
 
     private static void closeQuietly(FtpDownloader client) {
@@ -390,9 +396,9 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Logs in by SFTP with the credentials given in runtime for the server (the user choice, e.g. with
-     * {@link #changeLogin}) and then with the private keys for the URI username (skipped if the server does not
-     * answer).
+     * Logs in by SFTP, if the server on the URI port is an SSH one ({@link SftpDownloader#checkIsSshServer()}),
+     * with the credentials given in runtime for the server (the user choice, e.g. with {@link #changeLogin}) and
+     * then with the private keys for the URI username (skipped if the server does not answer).
      *
      * @return the client, not connected if the login failed (see {@link SftpDownloader#getLastLoginFailure()})
      */
@@ -401,6 +407,11 @@ class LogsDownloaderWorkerUtil {
         String host = sftpUri.getHost();
         int port = getSftpPort(sftpUri);
         String username = sftpUri.getUserInfo();
+
+        note(progress, I18n.textf("%name: SFTP %host:%port", name, host, port));
+        SftpDownloader server = newSftpDownloader(sftpUri, username, null, null);
+        if (!server.checkIsSshServer())
+            return server;
 
         String[] kept = keptCredentials.get(getCredentialsKey(SFTP_SCHEME, host, port));
         if (kept != null && !isCanceled(progress)) {
@@ -442,7 +453,15 @@ class LogsDownloaderWorkerUtil {
         String name = getCredentialsName(systemName, serverKey);
         FtpDownloader client;
         try {
-            if (sftpUri != null) {
+            boolean sftp = sftpUri != null;
+            SftpDownloader server = sftp ? newSftpDownloader(sftpUri, null, null, null) : null;
+            if (server != null && !server.checkIsSshServer()
+                    && server.getLastLoginFailure() == LoginFailure.NOT_SSH) {
+                sftp = false;
+                host = sftpUri.getHost();
+                port = getSftpPort(sftpUri);
+            }
+            if (sftp) {
                 client = askSftpCredentials(sftpUri, name, parent, progress);
                 if (client != null)
                     sftpDeclined.remove(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(), getSftpPort(sftpUri)));
@@ -548,7 +567,7 @@ class LogsDownloaderWorkerUtil {
         }
 
         if (!client.isConnected())
-            client = askFtpCredentials(host, port, name, parent, progress);
+            client = askFtpCredentials(client.getHost(), client.getPort(), name, parent, progress);
 
         ftpDownloaders.put(serverKey, client);
         return client;
