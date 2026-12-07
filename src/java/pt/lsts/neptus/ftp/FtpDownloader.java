@@ -53,7 +53,7 @@ import pt.lsts.neptus.NeptusLog;
 public class FtpDownloader {
     private static final int DATA_TIMEOUT_MILLIS = 15000;
     private static final boolean REMOTE_VERIFICATION_ENABLED_DEFAULT = true;
-    private static final String ANONYMOUS_USERNAME = "anonymous";
+    public static final String ANONYMOUS_USERNAME = "anonymous";
 
     private FTPClient client;
 
@@ -64,6 +64,8 @@ public class FtpDownloader {
 
     private String username = null;
     private String password = null;
+    /** Why the last login failed (see {@link #getLastLoginError()}) */
+    protected String lastLoginError = null;
 
     private boolean remoteVerificationEnabled = REMOTE_VERIFICATION_ENABLED_DEFAULT;
     
@@ -113,6 +115,7 @@ public class FtpDownloader {
             client.setRemoteVerificationEnabled(remoteVerificationEnabled);
         }
         
+        lastLoginError = null;
         NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: " + "connecting to " + host + ":" + port);
         long t1 = System.currentTimeMillis();
         client.connect(host, port);
@@ -129,9 +132,9 @@ public class FtpDownloader {
         boolean loggedIn = client.login(username == null ? ANONYMOUS_USERNAME : username,
                 password == null ? "" : password);
         if (!loggedIn) {
+            lastLoginError = client.getReplyString().trim();
             NeptusLog.pub().warn(FtpDownloader.class.getSimpleName() + " :: login refused by " + host + ":" + port
-                    + " for " + (username == null ? ANONYMOUS_USERNAME : username) + " ("
-                    + client.getReplyString().trim() + ")");
+                    + " for " + (username == null ? ANONYMOUS_USERNAME : username) + " (" + lastLoginError + ")");
             // Not logged in is not usable, so not connected (callers renew if not connected)
             client.disconnect();
             return false;
@@ -164,6 +167,14 @@ public class FtpDownloader {
         ftp.username = username;
         ftp.password = password;
         return ftp;
+    }
+
+    /**
+     * @return why the last login failed as given by the server (e.g. "530 Login incorrect.") or {@code null} if
+     *         it did not or not known
+     */
+    public String getLastLoginError() {
+        return lastLoginError;
     }
 
     /**

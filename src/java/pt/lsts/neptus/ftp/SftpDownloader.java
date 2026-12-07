@@ -182,12 +182,14 @@ public class SftpDownloader extends FtpDownloader {
      */
     public synchronized boolean checkIsSshServer() {
         lastLoginFailure = LoginFailure.NONE;
+        lastLoginError = null;
         try (Socket socket = new Socket()) {
             try {
                 socket.connect(new InetSocketAddress(getHost(), getPort()), CONNECT_TIMEOUT_MILLIS);
             }
             catch (IOException e) {
                 lastLoginFailure = LoginFailure.UNREACHABLE;
+                lastLoginError = e.getMessage();
                 NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: " + getHost() + ":" + getPort()
                         + " did not answer (" + e.getMessage() + ")");
                 return false;
@@ -207,6 +209,7 @@ public class SftpDownloader extends FtpDownloader {
             NeptusLog.pub().debug(e);
         }
         lastLoginFailure = LoginFailure.NOT_SSH;
+        lastLoginError = "not an SSH server";
         NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: " + getHost() + ":" + getPort()
                 + " is not an SSH server");
         return false;
@@ -221,6 +224,7 @@ public class SftpDownloader extends FtpDownloader {
     public synchronized boolean renewClient(String username, String password) {
         close();
         lastLoginFailure = LoginFailure.NONE;
+        lastLoginError = null;
 
         NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: " + "connecting to " + getHost() + ":"
                 + getPort() + " as " + sftpUsername);
@@ -251,6 +255,7 @@ public class SftpDownloader extends FtpDownloader {
             NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: logged in " + getHost() + ":"
                     + getPort() + " but could not get the login folder (" + e.getMessage() + ")");
             lastLoginFailure = LoginFailure.NO_LOGS_DIR;
+            lastLoginError = "could not get the login folder (" + e.getMessage() + ")";
             close();
             return false;
         }
@@ -258,6 +263,7 @@ public class SftpDownloader extends FtpDownloader {
             NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: login failed on " + getHost() + ":"
                     + getPort() + " for " + sftpUsername + " (" + e.getMessage() + ")");
             lastLoginFailure = isUnreachable(e) ? LoginFailure.UNREACHABLE : LoginFailure.AUTH;
+            lastLoginError = e.getMessage();
             close();
             return false;
         }
@@ -266,6 +272,7 @@ public class SftpDownloader extends FtpDownloader {
             NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: logged in " + getHost() + ":"
                     + getPort() + " but the logs folder '" + remoteBaseDir + "' does not exist or can not be listed");
             lastLoginFailure = LoginFailure.NO_LOGS_DIR;
+            lastLoginError = "the logs folder '" + remoteBaseDir + "' does not exist or can not be listed";
             close();
             return false;
         }

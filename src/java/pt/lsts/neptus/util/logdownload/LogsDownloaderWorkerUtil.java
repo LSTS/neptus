@@ -534,6 +534,9 @@ class LogsDownloaderWorkerUtil {
                         sftpDeclined.remove(getCredentialsKey(SFTP_SCHEME, host, port));
                         client = sftp;
                     }
+                    else {
+                        showLoginRefused(I18n.textf("Login %system", name), sftp, ret[1], parent, progress);
+                    }
                 }
                 else if (server.getLastLoginFailure() == LoginFailure.NOT_SSH) {
                     note(progress, I18n.textf("%name: FTP %user@%host:%port", name, ret[1], host, port));
@@ -544,6 +547,13 @@ class LogsDownloaderWorkerUtil {
                             keptCredentials.put(getCredentialsKey(FTP_SCHEME, host, port), credentials);
                         client = ftp;
                     }
+                    else {
+                        showLoginRefused(I18n.textf("Login %system", name), ftp,
+                                ret[1].isEmpty() ? FtpDownloader.ANONYMOUS_USERNAME : ret[1], parent, progress);
+                    }
+                }
+                else {
+                    showLoginRefused(I18n.textf("Login %system", name), server, ret[1], parent, progress);
                 }
             }
         }
@@ -675,6 +685,7 @@ class LogsDownloaderWorkerUtil {
                 keptCredentials.put(credentialsKey, ret);
                 return sftp;
             }
+            showLoginRefused(I18n.textf("SFTP Login %system", name), sftp, ret[0], parent, progress);
             username = ret[0];
         }
         return null;
@@ -706,6 +717,7 @@ class LogsDownloaderWorkerUtil {
                 keptCredentials.put(credentialsKey, ret);
                 return ftp;
             }
+            showLoginRefused(I18n.textf("FTP Login %system", name), ftp, ret[0], parent, progress);
             username = ret[0];
         }
     }
@@ -1061,6 +1073,46 @@ class LogsDownloaderWorkerUtil {
      * 
      * @return {@code false} on error
      */
+    /**
+     * Tells the user that the login was not done and why (on the progress and in a dialog), before asking again.
+     *
+     * @param title the dialog title
+     * @param client the client that tried the login
+     * @param username the user tried
+     * @param parent the parent window for the dialog
+     * @param progress to show the refusal (can be {@code null})
+     */
+    private static void showLoginRefused(String title, FtpDownloader client, String username, Window parent,
+            ConnectionProgress progress) {
+        String target = (username == null || username.isEmpty() ? "" : username + "@") + client.getHost() + ":"
+                + client.getPort();
+        String reason = client.getLastLoginError() == null ? I18n.text("unknown reason")
+                : client.getLastLoginError();
+        StringBuilder msg = new StringBuilder();
+        LoginFailure failure = client instanceof SftpDownloader ? ((SftpDownloader) client).getLastLoginFailure()
+                : LoginFailure.AUTH;
+        switch (failure) {
+            case UNREACHABLE:
+                msg.append(I18n.textf("%target did not answer (%reason).", target, reason));
+                break;
+            case NOT_SSH:
+                msg.append(I18n.textf("%target is not an SSH server.", target));
+                break;
+            case NO_LOGS_DIR:
+                msg.append(I18n.textf("Logged in as %target, but %reason.", target, reason));
+                break;
+            default:
+                msg.append(I18n.textf("Login refused for %target (%reason).", target, reason));
+                if (client instanceof SftpDownloader)
+                    msg.append("\n").append(I18n.text(
+                            "Wrong password, or the server does not let this user log in with password (e.g. root only by key)."));
+                break;
+        }
+        note(progress, msg.toString().split("\n")[0]);
+        runInEdt(() -> JOptionPane.showMessageDialog(parent, msg.toString(), title, JOptionPane.WARNING_MESSAGE),
+                "Error showing the login refusal for '" + title + "'");
+    }
+
     private static boolean runInEdt(Runnable run, String errorMessage) {
         if (SwingUtilities.isEventDispatchThread()) {
             run.run();
