@@ -32,13 +32,18 @@
  */
 package pt.lsts.neptus.ftp;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.ConnectException;
+import java.net.InetSocketAddress;
 import java.net.NoRouteToHostException;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -86,7 +91,9 @@ public class SftpDownloader extends FtpDownloader {
         /** The SSH server answered but the login was refused (or other SSH error) */
         AUTH,
         /** Logged in but the logs folder does not exist or can not be listed */
-        NO_LOGS_DIR
+        NO_LOGS_DIR,
+        /** The host answered on the port but it is not an SSH server (e.g. FTP) */
+        NOT_SSH
     }
 
     /** The logs folder as given ("" for the folder the login lands on) */
@@ -159,10 +166,50 @@ public class SftpDownloader extends FtpDownloader {
     }
 
     /**
-     * @return why the last {@link #renewClient(String, String)} failed ({@link LoginFailure#NONE} if it did not)
+     * @return why the last {@link #renewClient(String, String)} or {@link #checkIsSshServer()} failed
+     *         ({@link LoginFailure#NONE} if it did not)
      */
     public synchronized LoginFailure getLastLoginFailure() {
         return lastLoginFailure;
+    }
+
+    /**
+     * Checks, without logging in, if the server on the host and port is an SSH one (it sends first its "SSH-"
+     * version line). If not, {@link #getLastLoginFailure()} is {@link LoginFailure#UNREACHABLE} or
+     * {@link LoginFailure#NOT_SSH}.
+     *
+     * @return if it is an SSH server
+     */
+    public synchronized boolean checkIsSshServer() {
+        lastLoginFailure = LoginFailure.NONE;
+        try (Socket socket = new Socket()) {
+            try {
+                socket.connect(new InetSocketAddress(getHost(), getPort()), CONNECT_TIMEOUT_MILLIS);
+            }
+            catch (IOException e) {
+                lastLoginFailure = LoginFailure.UNREACHABLE;
+                NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: " + getHost() + ":" + getPort()
+                        + " did not answer (" + e.getMessage() + ")");
+                return false;
+            }
+            socket.setSoTimeout(CONNECT_TIMEOUT_MILLIS);
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
+            for (int i = 0; i < 10; i++) {
+                String line = reader.readLine();
+                if (line == null)
+                    break;
+                if (line.startsWith("SSH-"))
+                    return true;
+            }
+        }
+        catch (IOException e) {
+            NeptusLog.pub().debug(e);
+        }
+        lastLoginFailure = LoginFailure.NOT_SSH;
+        NeptusLog.pub().warn(SftpDownloader.class.getSimpleName() + " :: " + getHost() + ":" + getPort()
+                + " is not an SSH server");
+        return false;
     }
 
     /**
