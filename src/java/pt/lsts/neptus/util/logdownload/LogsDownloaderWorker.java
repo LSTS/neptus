@@ -112,6 +112,8 @@ public class LogsDownloaderWorker {
 
     private String host = "127.0.0.1";
     private int port = DEFAULT_PORT;
+    /** If the user gives the main server host and port (e.g. on MRA), not the system announce */
+    private boolean manualTarget = false;
     /** The port the user chose for the main server (-1 if not chosen, see {@link #getConnectionPort()}) */
     private int connectionPort = -1;
     private volatile URI sftpUri = null;
@@ -419,34 +421,71 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * @return the port to be connected to on the main server (the one shown in the port field): the one the user
-     *         chose, else the SFTP one if known (announced or last login), else the FTP one
+     * @return if the user gives the main server host and port (see {@link #setManualTarget(boolean)})
+     */
+    public boolean isManualTarget() {
+        return manualTarget;
+    }
+
+    /**
+     * @param manualTarget if the user gives the main server host and port (e.g. on MRA, with no system announce).
+     *            The port is tried by SFTP and, if not an SSH server, by FTP, with no fallback to other port,
+     *            and the change of login can also change the host and port. If not, the system announce gives
+     *            them (SFTP with FTP as fallback) and only the user and password can be changed.
+     */
+    public void setManualTarget(boolean manualTarget) {
+        this.manualTarget = manualTarget;
+        if (!manualTarget)
+            connectionPort = -1;
+        updateConnectionFields();
+    }
+
+    /**
+     * @param serverKey
+     * @return if FTP ({@link #getPortFor(String)}) is tried when the SFTP login fails (not on the main server
+     *         given by the user, see {@link #setManualTarget(boolean)})
+     */
+    boolean hasFtpFallback(String serverKey) {
+        return !(manualTarget && SERVER_MAIN.equals(serverKey));
+    }
+
+    /**
+     * @return the port to be connected to on the main server (the one shown in the port field): if given by the
+     *         user, the one chosen; if not, the one in use (connected) or else the SFTP one if known (announced
+     *         or last login) or else the FTP one
      */
     public int getConnectionPort() {
-        if (connectionPort > 0)
+        if (manualTarget && connectionPort > 0)
             return connectionPort;
+        if (!manualTarget) {
+            FtpDownloader client = ftpDownloaders.get(SERVER_MAIN);
+            if (client != null && client.isConnected())
+                return client.getPort();
+        }
         URI known = getKnownSftpUriFor(SERVER_MAIN);
         return known != null ? LogsDownloaderWorkerUtil.getSftpPort(known) : getPort();
     }
 
     /**
-     * Sets the port the user chose for the main server (from the port field, only if editable, e.g. on MRA). It
-     * is tried first by SFTP and, if not an SSH server, by FTP (see {@link #getSftpUriFor(String)}).
+     * Sets the port the user chose for the main server (from the port field), only if given by the user (see
+     * {@link #setManualTarget(boolean)}).
      * 
      * @param connectionPort
      */
     void setConnectionPort(int connectionPort) {
-        this.connectionPort = gui.portField.isEnabled() ? connectionPort : -1;
+        this.connectionPort = manualTarget ? connectionPort : -1;
         updateConnectionFields();
     }
 
     /**
-     * Updates the port field ({@link #getConnectionPort()}) and the connection shown.
+     * Updates the port field (now if given by the user, else with the connection shown, see
+     * {@link #updateConnectionInfo()}) and the connection shown.
      */
     private void updateConnectionFields() {
         if (gui == null)
             return;
-        gui.portField.setText("" + getConnectionPort());
+        if (manualTarget)
+            gui.portField.setText("" + getConnectionPort());
         updateConnectionInfo();
     }
 
@@ -483,6 +522,9 @@ public class LogsDownloaderWorker {
             else if (!SERVER_MAIN.equals(serverKey)) {
                 continue; // The others (e.g. cam) may not exist (and their host is not computed here)
             }
+            else if (manualTarget && connectionPort > 0) {
+                text = mainHost + ":" + connectionPort + " " + I18n.text("(not connected)");
+            }
             else {
                 URI sUri = getSftpUriFor(serverKey);
                 text = sUri != null
@@ -499,8 +541,9 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * Updates the connection shown in the configuration panel. Done in the thread pool because the clients may be
-     * busy (e.g. logging in) and then in the EDT.
+     * Updates the connection shown in the configuration panel and, if not given by the user, the port field with
+     * the one in use. Done in the thread pool because the clients may be busy (e.g. logging in) and then in the
+     * EDT.
      */
     void updateConnectionInfo() {
         if (gui == null || gui.connectionInfoLabel == null || threadScheduledPool == null
@@ -508,13 +551,19 @@ public class LogsDownloaderWorker {
             return;
         threadScheduledPool.execute(() -> {
             String text = getConnectionInfo();
-            SwingUtilities.invokeLater(() -> gui.connectionInfoLabel.setText(text));
+            Integer portInUse = manualTarget ? null : getConnectionPort();
+            SwingUtilities.invokeLater(() -> {
+                gui.connectionInfoLabel.setText(text);
+                if (portInUse != null)
+                    gui.portField.setText("" + portInUse);
+            });
         });
     }
 
     /**
-     * Asks the user for other credentials for the main server (SFTP if announced, else FTP) and, if the login
-     * succeeds, lists the logs with it (see {@link LogsDownloaderWorkerUtil#changeLogin}). Runs out of the EDT.
+     * Asks the user for other credentials for the main server and, if the login succeeds, lists the logs with it
+     * (see {@link LogsDownloaderWorkerUtil#changeLogin}). If given by the user ({@link #setManualTarget(boolean)})
+     * the host and port can also be changed. Runs out of the EDT.
      */
     void changeLogin() {
         Thread thread = new Thread(() -> {
@@ -541,8 +590,18 @@ public class LogsDownloaderWorker {
             };
             FtpDownloader client = null;
             try {
-                client = LogsDownloaderWorkerUtil.changeLogin(serverKey, ftpDownloaders, host,
-                        getPortFor(serverKey), getSftpUriFor(serverKey), getLogLabel(), gui.frame, progress);
+                if (manualTarget) {
+                    client = LogsDownloaderWorkerUtil.changeTarget(serverKey, ftpDownloaders, host,
+                            getConnectionPort(), getSftpUriFor(serverKey), getLogLabel(), gui.frame, progress);
+                    if (client != null) {
+                        setHost(client.getHost());
+                        setConnectionPort(client.getPort());
+                    }
+                }
+                else {
+                    client = LogsDownloaderWorkerUtil.changeLogin(serverKey, ftpDownloaders, host,
+                            getPortFor(serverKey), getSftpUriFor(serverKey), getLogLabel(), gui.frame, progress);
+                }
             }
             finally {
                 FtpDownloader fClient = client;
@@ -990,7 +1049,7 @@ public class LogsDownloaderWorker {
                                     FtpDownloader ftp = null;
                                     try {
                                         ftp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey, ftpDownloaders, getHostFor(host), getPortFor(host),
-                                                getSftpUriFor(serverKey), getLogLabel());
+                                                getSftpUriFor(serverKey), getLogLabel(), hasFtpFallback(serverKey), null);
                                     }
                                     catch (Exception e) {
                                         NeptusLog.pub().error("Error connecting to FTP deleting from '" + host + "@" + port +
@@ -1025,7 +1084,7 @@ public class LogsDownloaderWorker {
             FtpDownloader ftp = null;
             try {
                 ftp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey, ftpDownloaders, host, port,
-                        getSftpUriFor(serverKey), getLogLabel());
+                        getSftpUriFor(serverKey), getLogLabel(), hasFtpFallback(serverKey), null);
             }
             catch (Exception e) {
                 NeptusLog.pub().error("Error connecting to FTP deleting from '" + host + "@" + port + "'" +

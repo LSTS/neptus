@@ -552,6 +552,7 @@ public class MRAMenuBar {
             @Override
             public void actionPerformed(ActionEvent e) {
                 LogsDownloaderWorker logFetcher = new LogsDownloaderWorker();
+                logFetcher.setManualTarget(true);
                 logFetcher.setConfigPanelVisible(true);
                 logFetcher.setEnableLogLabel(true);
                 logFetcher.setVisible(true);

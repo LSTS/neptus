@@ -383,13 +383,15 @@ class LogsDownloaderWorkerActions {
         
         URI sftpUri = worker.getSftpUriFor(serverKey);
         try {
+            boolean ftpFallback = worker.hasFtpFallback(serverKey);
             FtpDownloader clientFtp = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey,
-                    worker.getFtpDownloaders(), host, port, sftpUri, worker.getLogLabel(), !askCredentials, progress);
+                    worker.getFtpDownloaders(), host, port, sftpUri, worker.getLogLabel(),
+                    !askCredentials && ftpFallback, progress);
             if (!clientFtp.isConnected()) { // Login refused or cancelled
                 if (!askCredentials)
                     throw new IOException("Login refused for '" + serverKey + "'");
                 clientFtp = LogsDownloaderWorkerUtil.loginAskingUser(serverKey, worker.getFtpDownloaders(),
-                        clientFtp, host, port, sftpUri, worker.getLogLabel(), gui.frame, progress);
+                        clientFtp, host, port, sftpUri, worker.getLogLabel(), ftpFallback, gui.frame, progress);
             }
             LogsDownloaderWorkerUtil.rememberLogin(
                     LogsDownloaderWorkerUtil.getCredentialsName(worker.getLogLabel(), serverKey), clientFtp);
@@ -560,7 +562,7 @@ class LogsDownloaderWorkerActions {
                 try {
                     ftpServer = LogsDownloaderWorkerUtil.getOrRenewFtpDownloader(serverKey,
                             worker.getFtpDownloaders(), hostName, port, worker.getSftpUriFor(serverKey),
-                            worker.getLogLabel());
+                            worker.getLogLabel(), worker.hasFtpFallback(serverKey), null);
                 }
                 catch (Exception e) {
                     NeptusLog.pub().warn(String.format("Problems connecting to '%s:%d': %s", hostName, port, e.getMessage()));
