@@ -139,6 +139,14 @@ class LogsDownloaderWorkerUtil {
          * @return if the user cancelled (no more attempts are made)
          */
         boolean isCanceled();
+
+        /**
+         * @return the parent window for the dialogs (e.g. private key passphrases) or {@code null} if the user is
+         *         not to be asked (e.g. automatic requests)
+         */
+        default Window getDialogParent() {
+            return null;
+        }
     }
 
     /** To avoid instantiation */
@@ -402,6 +410,8 @@ class LogsDownloaderWorkerUtil {
         SftpDownloader server = newSftpDownloader(sftpUri, username, null, null);
         if (!server.checkIsSshServer())
             return server;
+        if (progress != null && progress.getDialogParent() != null)
+            askSftpKeyPassphrasesIfNeeded(progress.getDialogParent(), true);
 
         String[] kept = keptCredentials.get(getCredentialsKey(SFTP_SCHEME, host, port));
         if (kept != null && !isCanceled(progress)) {

@@ -33,6 +33,7 @@
 package pt.lsts.neptus.util.logdownload;
 
 import java.awt.Dialog.ModalityType;
+import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.io.File;
 import java.io.IOException;
@@ -321,8 +322,6 @@ class LogsDownloaderWorkerActions {
         ArrayList<String> servers = worker.getServersList();
         Map<String, LinkedHashMap<FTPFile, String>> retLst = new LinkedHashMap<>();
 
-        if (servers.stream().anyMatch(serverKey -> worker.getSftpUriFor(serverKey) != null))
-            LogsDownloaderWorkerUtil.askSftpKeyPassphrasesIfNeeded(gui.frame, askCredentials);
         ConnectionProgress progress = new ConnectionProgress() {
             @Override
             public void note(String text) {
@@ -332,6 +331,11 @@ class LogsDownloaderWorkerActions {
             @Override
             public boolean isCanceled() {
                 return stopLogListProcessing;
+            }
+
+            @Override
+            public Window getDialogParent() {
+                return askCredentials ? gui.frame : null;
             }
         };
         servers.parallelStream().forEach(serverKey -> {
