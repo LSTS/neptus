@@ -307,11 +307,12 @@ public class ImcMsgManagerAnnounceProcessor {
                 double latRad = ann.getLat();
                 double lonRad = ann.getLon();
                 double height = ann.getHeight();
-                if (latRad != 0 && lonRad != 0) {
+                if (Double.isFinite(latRad) && Double.isFinite(lonRad) && latRad != 0 && lonRad != 0) {
                     LocationType loc = new LocationType();
                     loc.setLatitudeDegs(Math.toDegrees(latRad));
                     loc.setLongitudeDegs(Math.toDegrees(lonRad));
-                    loc.setHeight(height);
+                    if (Double.isFinite(height))
+                        loc.setHeight(height);
                     loc.setDepth(-1);
                     long locTime = (long) (info.getTimeSentSec() * 1000);
                     resSys.setLocation(loc, locTime);

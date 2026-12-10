@@ -1268,8 +1268,12 @@ public class LocationType implements XmlOutputMethods, Serializable, Comparable<
     }
 
     private double cropDecimalDigits(int digit, double value) {
+        if (!Double.isFinite(value))
+            return value;
         String string = value + "";
         String[] tokens = string.split("\\.");
+        if (tokens.length < 2)
+            return value;
         StringBuilder res = new StringBuilder(tokens[0]);
         res.append(".");
         res.append(tokens[1].substring(0, (tokens[1].length() > digit) ? digit : tokens[1].length()));

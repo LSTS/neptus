@@ -1221,7 +1221,8 @@ public class SystemsList extends ConsolePanel implements MainVehicleChangeListen
     private String getSection3Data(ImcSystem sys) {
         LocationType loc = sys.getLocation();
         String txtInfo = "", lineSep = "\n";
-        if (loc != null && !loc.isLocationEqual(LocationType.ABSOLUTE_ZERO)) {
+        if (loc != null && Double.isFinite(loc.getLatitudeRads()) && Double.isFinite(loc.getLongitudeRads())
+                && !loc.isLocationEqual(LocationType.ABSOLUTE_ZERO)) {
             loc = loc.convertToAbsoluteLatLonDepth();
             txtInfo += (txtInfo.length() != 0 ? lineSep + " " : "");
             txtInfo += I18n.text("Height") + ": " + MathMiscUtils.round(loc.getHeight(), 1) + " m";
@@ -1280,7 +1281,8 @@ public class SystemsList extends ConsolePanel implements MainVehicleChangeListen
         
         // Update Loc info
         LocationType loc = sys.getLocation();
-        if (loc != null && !loc.isLocationEqual(LocationType.ABSOLUTE_ZERO)) {
+        if (loc != null && Double.isFinite(loc.getLatitudeRads()) && Double.isFinite(loc.getLongitudeRads())
+                && !loc.isLocationEqual(LocationType.ABSOLUTE_ZERO)) {
             loc = loc.convertToAbsoluteLatLonDepth();
             txtInfo += (txtInfo.length() != 0 ? lineSep + "" : "");
             txtInfo += I18n.text("Lat") +": "
@@ -1540,12 +1542,20 @@ public class SystemsList extends ConsolePanel implements MainVehicleChangeListen
         if (printPaintDebug)
             NeptusLog.pub().info("<###> > " + sys.getName());
 
+        LocationType loc = sys.getLocation();
+        if (!hasFiniteCoordinates(loc))
+            return;
+
+        Point2D screenPt = renderer.getScreenPosition(loc);
+        if (screenPt == null || !Double.isFinite(screenPt.getX()) || !Double.isFinite(screenPt.getY()))
+            return;
+
         Graphics2D g2 = (Graphics2D) g.create(); // mainly use to getFontMetrics, we don't paint in this cycle
 
         // Collector for the information to show on the OSD balloon on the render
         RenderPainterSystemData rpd = new RenderPainterSystemData();
 
-        rpd.pt = renderer.getScreenPosition(sys.getLocation());
+        rpd.pt = screenPt;
 
         g2.setFont(fontTxt);
 
@@ -1811,18 +1821,30 @@ public class SystemsList extends ConsolePanel implements MainVehicleChangeListen
 
     // ------------- Draw System in Renderer -------------------------------------------------------
 
+    private static boolean hasFiniteCoordinates(LocationType loc) {
+        return loc != null
+                && Double.isFinite(loc.getLatitudeRads())
+                && Double.isFinite(loc.getLongitudeRads());
+    }
+
     private void drawInRenderSystemDisplayList(StateRenderer2D renderer, Graphics2D g, List<SystemDisplay> systemsList) {
         Graphics2D g2;
         for (SystemDisplay sd : systemsList) {
-            g2 = (Graphics2D) g.create();
-
             // Search for the system
             ImcSystem sys = ImcSystemsHolder.lookupSystemByName(sd.getId());
             if (sys == null)
                 continue;
 
+            LocationType loc = sys.getLocation();
+            if (!hasFiniteCoordinates(loc))
+                continue;
+
             // Go to the center point
-            Point2D pt = renderer.getScreenPosition(sys.getLocation());
+            Point2D pt = renderer.getScreenPosition(loc);
+            if (pt == null || !Double.isFinite(pt.getX()) || !Double.isFinite(pt.getY()))
+                continue;
+
+            g2 = (Graphics2D) g.create();
             g2.translate(pt.getX(), pt.getY());
 
             // Choose main color
@@ -1842,16 +1864,22 @@ public class SystemsList extends ConsolePanel implements MainVehicleChangeListen
     private void drawInRenderImcSystemList(StateRenderer2D renderer, Graphics2D g, List<ImcSystem> systemsList) {
         Graphics2D g2;
         for (ImcSystem sys : systemsList) {
-            g2 = (Graphics2D) g.create();
+            LocationType loc = sys.getLocation();
+            if (!hasFiniteCoordinates(loc))
+                continue;
 
             // Go to the center point
-            Point2D pt = renderer.getScreenPosition(sys.getLocation());
+            Point2D pt = renderer.getScreenPosition(loc);
+            if (pt == null || !Double.isFinite(pt.getX()) || !Double.isFinite(pt.getY()))
+                continue;
+
+            g2 = (Graphics2D) g.create();
             g2.translate(pt.getX(), pt.getY());
 
             // Choose main color
             Color color = new Color(210, 176, 106); // KHAKI
 
-            if (minutesToHideSystemsWithoutKnownLocation <= 0 || SystemPainterHelper.getLocationAge(sys.getLocation(),
+            if (minutesToHideSystemsWithoutKnownLocation <= 0 || SystemPainterHelper.getLocationAge(loc,
                     sys.getLocationTimeMillis()) < DateTimeUtil.MINUTE * minutesToHideSystemsWithoutKnownLocation
                     || sys.isActive())
                 drawImcSystem(renderer, g2, sys, color, true);
@@ -1863,10 +1891,16 @@ public class SystemsList extends ConsolePanel implements MainVehicleChangeListen
     private void drawInRenderExternalSystemList(StateRenderer2D renderer, Graphics2D g, List<ExternalSystem> systemsList) {
         Graphics2D g2;
         for (ExternalSystem sys : systemsList) {
-            g2 = (Graphics2D) g.create();
+            LocationType loc = sys.getLocation();
+            if (!hasFiniteCoordinates(loc))
+                continue;
 
             // Go to the center point
-            Point2D pt = renderer.getScreenPosition(sys.getLocation());
+            Point2D pt = renderer.getScreenPosition(loc);
+            if (pt == null || !Double.isFinite(pt.getX()) || !Double.isFinite(pt.getY()))
+                continue;
+
+            g2 = (Graphics2D) g.create();
             g2.translate(pt.getX(), pt.getY());
 
             // Choose main color

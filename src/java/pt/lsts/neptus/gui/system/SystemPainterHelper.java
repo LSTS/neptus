@@ -97,6 +97,12 @@ public class SystemPainterHelper {
      * @return
      */
     public static final boolean isLocationKnown(LocationType loc, long timeMillis) {
+        if (loc == null
+                || timeMillis <= 0
+                || !Double.isFinite(loc.getLatitudeRads())
+                || !Double.isFinite(loc.getLongitudeRads())) {
+            return false;
+        }
         if (getLocationAge(loc, timeMillis) < 10000
                 && !loc.isLocationEqual(LocationType.ABSOLUTE_ZERO)) {
             return true;
@@ -256,7 +262,7 @@ public class SystemPainterHelper {
     }
 
     public static final void drawSystemLocationAge(Graphics2D g, long locAgeMillis, Color color, double safetyOffset, boolean isLocationKnownUpToDate) {
-        if (isLocationKnownUpToDate)
+        if (isLocationKnownUpToDate || locAgeMillis <= 0)
             return;
         
         Graphics2D g2 = (Graphics2D) g.create();

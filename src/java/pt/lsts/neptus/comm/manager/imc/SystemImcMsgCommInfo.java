@@ -412,17 +412,22 @@ public class SystemImcMsgCommInfo extends SystemCommBaseInfo<IMCMessage, Message
                     double theta = msg.getDouble("theta");
                     double psi = msg.getDouble("psi");
 
-                    LocationType loc = new LocationType();
-                    loc.setLatitudeRads(lat);
-                    loc.setLongitudeRads(lon);
-                    loc.setHeight(height);
-                    loc.setDepth(depth);
-                    loc.setOffsetNorth(x);
-                    loc.setOffsetEast(y);
-                    loc.setOffsetDown(z);
-                    loc.convertToAbsoluteLatLonDepth();
+                    if (Double.isFinite(lat) && Double.isFinite(lon)) {
+                        LocationType loc = new LocationType();
+                        loc.setLatitudeRads(lat);
+                        loc.setLongitudeRads(lon);
+                        if (Double.isFinite(height))
+                            loc.setHeight(height);
+                        if (Double.isFinite(depth))
+                            loc.setDepth(depth);
+                        if (Double.isFinite(x))
+                            loc.setOffsetNorth(x);
+                        if (Double.isFinite(y))
+                            loc.setOffsetEast(y);
+                        if (Double.isFinite(z))
+                            loc.setOffsetDown(z);
+                        loc.convertToAbsoluteLatLonDepth();
 
-                    if (loc != null) {
                         resSys.setLocation(loc, timeMillis);
                     }
 
@@ -464,12 +469,12 @@ public class SystemImcMsgCommInfo extends SystemCommBaseInfo<IMCMessage, Message
                     double latDeg = vp.getLat();
                     double lonDeg = vp.getLon();
 
-                    LocationType loc = new LocationType();
-                    loc.setLatitudeDegs(latDeg);
-                    loc.setLongitudeDegs(lonDeg);
-
                     // Commented out because it doesn't guarantee the time is correct if coming from sat comms
-                    if (resSys.typeVehicle == VehicleType.VehicleTypeEnum.USV) {
+                    if (Double.isFinite(latDeg) && Double.isFinite(lonDeg)
+                            && resSys.typeVehicle == VehicleType.VehicleTypeEnum.USV) {
+                        LocationType loc = new LocationType();
+                        loc.setLatitudeDegs(latDeg);
+                        loc.setLongitudeDegs(lonDeg);
                         // Allow for USVs only
                         resSys.setLocation(loc, timeMillis);
                     }

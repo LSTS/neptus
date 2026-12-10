@@ -120,12 +120,27 @@ public class ExternalSystem implements Comparable<ExternalSystem> {
         return location.getNewAbsoluteLatLonDepth();
     }
     
+    private static boolean hasFiniteCoordinates(LocationType loc) {
+        if (loc == null)
+            return false;
+        if (loc.getOffsetNorth() == 0 && loc.getOffsetEast() == 0
+                && loc.getOffsetDown() == 0 && loc.getOffsetDistance() == 0) {
+            return Double.isFinite(loc.getLatitudeRads()) && Double.isFinite(loc.getLongitudeRads());
+        }
+        double[] latLonDepth = loc.getAbsoluteLatLonDepth();
+        return Double.isFinite(latLonDepth[0]) && Double.isFinite(latLonDepth[1]);
+    }
+
     /**
      * @param location the location to set
      */
     public void setLocation(LocationType location) {
+        if (!hasFiniteCoordinates(location))
+            return;
         this.location.setLocation(location);
         this.location.convertToAbsoluteLatLonDepth();
+        if (!Double.isFinite(this.location.getDepth()))
+            this.location.setDepth(0);
         setLocationTimeMillis(System.currentTimeMillis());
     }
 
@@ -136,10 +151,12 @@ public class ExternalSystem implements Comparable<ExternalSystem> {
      * @param locationTimeMillis
      */
     public boolean setLocation(LocationType location, long locationTimeMillis) {
-        if (locationTimeMillis < getLocationTimeMillis())
+        if (locationTimeMillis < getLocationTimeMillis() || !hasFiniteCoordinates(location))
             return false;
         this.location.setLocation(location);
         this.location.convertToAbsoluteLatLonDepth();
+        if (!Double.isFinite(this.location.getDepth()))
+            this.location.setDepth(0);
         setLocationTimeMillis(locationTimeMillis);
         return true;
     }
