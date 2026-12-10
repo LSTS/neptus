@@ -188,6 +188,7 @@ public class ConsoleLayout extends JFrame implements XmlInOutMethods, ComponentL
     protected CommManagerStatusChangeListener imcManagerStatus = null;
     private final ImcMsgManager imcMsgManager;
     private final ConcurrentMap<String, ConsoleSystem> consoleSystems = new ConcurrentHashMap<>();
+    private final Object systemRegistrationLock = new Object();
 
     // Controller Manager to be used by every plugin that uses an external controller (Gamepad, etc...)
     private final ControllerManager controllerManager;
@@ -976,7 +977,7 @@ public class ConsoleLayout extends JFrame implements XmlInOutMethods, ComponentL
      * 
      * @param systemName Vehicle ID
      */
-    public synchronized void addSystem(String systemName) {
+    public void addSystem(String systemName) {
         VehicleType vehicleType = VehiclesHolder.getVehicleById(systemName);
         ImcSystem imcSystem = ImcSystemsHolder.lookupSystemByName(systemName);
         if (vehicleType != null && imcSystem == null) {
@@ -990,7 +991,6 @@ public class ConsoleLayout extends JFrame implements XmlInOutMethods, ComponentL
             Thread.dumpStack();
         }
 
-        ConsoleSystem system;
         if (imcSystem == null) {
             NeptusLog.pub().warn("tried to add a vehicle from imc with comms disabled: '" + systemName + "'");
             return;
@@ -999,27 +999,31 @@ public class ConsoleLayout extends JFrame implements XmlInOutMethods, ComponentL
             return;
         }
 
-        if (consoleSystems.get(systemName) != null) {
-            NeptusLog.pub().warn(ReflectionUtil.getCallerStamp()
-                    + " tried to add a vehicle that already exist in the console: " + systemName);
-            return;
-        }
-        else {
+        // Narrow leaf-lock critical section: guard only atomic check-and-insert into consoleSystems.
+        // All alien callbacks and ImcMsgManager interactions (setMainSystem, listeners, enableIMC)
+        // execute outside the lock ("Open Calls") so no AB-BA lock cycle can ever form.
+        final ConsoleSystem system;
+        synchronized (systemRegistrationLock) {
+            if (consoleSystems.get(systemName) != null) {
+                NeptusLog.pub().warn(ReflectionUtil.getCallerStamp()
+                        + " tried to add a vehicle that already exist in the console: " + systemName);
+                return;
+            }
             system = new ConsoleSystem(systemName, this, imcSystem, imcMsgManager);
             consoleSystems.put(systemName, system);
-
-            post(Notification.info("Console", "New main system added to console: " + systemName)
-                    .requireHumanAction(false));
-            String msgTxt = "New main system added to console: '" + systemName + "'";
-            post(Notification.info("Console", msgTxt).requireHumanAction(false));
-            NeptusLog.pub().info(ConsoleLayout.this.getClass() + " :: " + msgTxt);
-
-            if (this.mainVehicle == null) {
-                this.setMainSystem(systemName);
-            }
         }
 
-        for (ConsoleVehicleChangeListener cvl : consoleVehicleChangeListeners) {
+        post(Notification.info("Console", "New main system added to console: " + systemName)
+                .requireHumanAction(false));
+        String msgTxt = "New main system added to console: '" + systemName + "'";
+        post(Notification.info("Console", msgTxt).requireHumanAction(false));
+        NeptusLog.pub().info(ConsoleLayout.this.getClass() + " :: " + msgTxt);
+
+        if (this.mainVehicle == null) {
+            this.setMainSystem(systemName);
+        }
+
+        for (ConsoleVehicleChangeListener cvl : new ArrayList<>(consoleVehicleChangeListeners)) {
             try {
                 cvl.consoleVehicleChange(vehicleType, ConsoleVehicleChangeListener.VEHICLE_ADDED);
             }
