@@ -461,7 +461,7 @@ public class EntityStatePanel extends ConsolePanel implements NeptusMessageListe
             boolean triggerStructChange = false;
 
             // Updating (not the first time receiving for this entity)
-            if (index != null) {
+            if (index != null && index >= 0) {
                 eType = data.get(index);
                 if (message.getLong("state") != eType.getState().longValue()) { // Means it has changed, time to post a
                     // msg_type type = msg_type.info;
