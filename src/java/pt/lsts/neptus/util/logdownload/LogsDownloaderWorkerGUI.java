@@ -553,13 +553,15 @@ class LogsDownloaderWorkerGUI {
             return false;
 
         //host = hostField.getText();
-        worker.setHost(hostField.getText());
+        if (worker.isManualTarget())
+            worker.setHost(hostField.getText());
         // logLabel = logLabelField.getText();
         worker.setLogLabel(logLabelField.getText());
         if ("".equalsIgnoreCase(worker.getLogLabel()))
             worker.setLogLabel(I18n.text("unknown")); //logLabel = I18n.text("unknown");
         // The port to connect to (SFTP or FTP), after the host and label that decide the SFTP one known
-        worker.setConnectionPort(iPort);
+        if (worker.isManualTarget())
+            worker.setConnectionPort(iPort);
         return true;
     }
 

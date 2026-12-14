@@ -568,7 +568,7 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
             downloadWorker.setHost("");
             // downloadWorker.setPort(sys.getRemoteUDPPort());
             downloadWorker.setLogLabel(id);
-            downloadWorker.setEnableHost(true);
+            downloadWorker.setEnableHost(false);
             downloadWorker.setEnablePort(false);
             downloadWorker.setEnableLogLabel(false);
             downloadWorkerList.put(id, downloadWorker);

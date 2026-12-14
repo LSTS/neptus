@@ -75,6 +75,7 @@ import pt.lsts.imc.IMCMessage;
 import pt.lsts.neptus.NeptusLog;
 import pt.lsts.neptus.comm.manager.imc.ImcMsgManager;
 import pt.lsts.neptus.ftp.FtpDownloader;
+import pt.lsts.neptus.ftp.SftpDownloader;
 import pt.lsts.neptus.gui.NudgeGlassPane;
 import pt.lsts.neptus.i18n.I18n;
 import pt.lsts.neptus.messages.listener.MessageInfo;
@@ -397,10 +398,17 @@ public class LogsDownloaderWorker {
      * @param host
      */
     public void setHost(String host) {
-        if (this.host == null || !this.host.equalsIgnoreCase(host))
+        boolean changed = this.host == null || !this.host.equalsIgnoreCase(host);
+        if (changed)
             connectionPort = -1; // Other system, the port choice is not for it
         this.host = host;
         gui.hostField.setText(host);
+        if (changed) {
+            SwingUtilities.invokeLater(() -> {
+                if (!gui.downloadListButton.getState())
+                    gui.listHandlingProgressBar.setString("");
+            });
+        }
         updateConnectionFields();
     }
 
@@ -450,20 +458,47 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * @return the port to be connected to on the main server (the one shown in the port field): if given by the
-     *         user, the one chosen; if not, the one in use (connected) or else the SFTP one if known (announced
-     *         or last login) or else the FTP one
+     * @return the SFTP URI to be tried first on the main server ({@link #getSftpUriFor(String)}), {@code null} if
+     *         none
+     */
+    private URI getTargetSftpUri() {
+        return getSftpUriFor(SERVER_MAIN);
+    }
+
+    /**
+     * @return the host to be tried first on the main server (the one shown in the host field): if given by the
+     *         user, the one typed; if not, the SFTP one if known (announced or last login) or else the FTP one
+     */
+    public String getConnectionHost() {
+        if (manualTarget)
+            return getHost();
+        URI target = getTargetSftpUri();
+        return target != null ? target.getHost() : getHost();
+    }
+
+    /**
+     * @return the port to be tried first on the main server (the one shown in the port field): if given by the
+     *         user, the one chosen; if not, the SFTP one if known (announced or last login) or else the FTP one
      */
     public int getConnectionPort() {
         if (manualTarget && connectionPort > 0)
             return connectionPort;
-        if (!manualTarget) {
-            FtpDownloader client = ftpDownloaders.get(SERVER_MAIN);
-            if (client != null && client.isConnected())
-                return client.getPort();
-        }
-        URI known = getKnownSftpUriFor(SERVER_MAIN);
-        return known != null ? LogsDownloaderWorkerUtil.getSftpPort(known) : getPort();
+        URI target = getTargetSftpUri();
+        return target != null ? LogsDownloaderWorkerUtil.getSftpPort(target) : getPort();
+    }
+
+    /**
+     * @return the server to be tried first on the main server, e.g. "SFTP lsts@10.0.10.210:22" (or only
+     *         "10.0.10.210:22" if given by the user, the protocol is found on connecting)
+     */
+    private String getConnectionTargetText() {
+        if (manualTarget && connectionPort > 0)
+            return getHost() + ":" + connectionPort;
+        URI target = getTargetSftpUri();
+        if (target != null)
+            return "SFTP " + (target.getUserInfo() == null ? "" : target.getUserInfo() + "@") + target.getHost()
+                    + ":" + LogsDownloaderWorkerUtil.getSftpPort(target);
+        return "FTP " + getHost() + ":" + getPort();
     }
 
     /**
@@ -478,14 +513,14 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * Updates the port field (now if given by the user, else with the connection shown, see
-     * {@link #updateConnectionInfo()}) and the connection shown.
+     * Updates the host and port fields with the server to be tried first ({@link #getConnectionHost()} and
+     * {@link #getConnectionPort()}) and the connection shown ({@link #updateConnectionInfo()}).
      */
     private void updateConnectionFields() {
         if (gui == null)
             return;
-        if (manualTarget)
-            gui.portField.setText("" + getConnectionPort());
+        gui.hostField.setText(getConnectionHost());
+        gui.portField.setText("" + getConnectionPort());
         updateConnectionInfo();
     }
 
@@ -505,8 +540,9 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * @return for each server, the login in use (e.g. "main: SFTP lsts@10.0.10.210:22") or, if the main is not
-     *         connected, the one to be tried
+     * @return for each server, the connection now (e.g. "main: SFTP lsts@10.0.10.210:22"). For the main server,
+     *         if not connected, the one to be tried, and if on FTP while the SFTP is to be tried first, marked as
+     *         fallback
      */
     String getConnectionInfo() {
         String mainHost = getHost();
@@ -515,23 +551,18 @@ public class LogsDownloaderWorker {
         StringBuilder sb = new StringBuilder();
         for (String serverKey : serversList) {
             FtpDownloader client = ftpDownloaders.get(serverKey);
+            boolean main = SERVER_MAIN.equals(serverKey);
             String text;
             if (client != null && client.isConnected()) {
                 text = LogsDownloaderWorkerUtil.getLoginText(client);
+                if (main && !manualTarget && !(client instanceof SftpDownloader) && getTargetSftpUri() != null)
+                    text += " " + I18n.text("(fallback)");
             }
-            else if (!SERVER_MAIN.equals(serverKey)) {
+            else if (!main) {
                 continue; // The others (e.g. cam) may not exist (and their host is not computed here)
             }
-            else if (manualTarget && connectionPort > 0) {
-                text = mainHost + ":" + connectionPort + " " + I18n.text("(not connected)");
-            }
             else {
-                URI sUri = getSftpUriFor(serverKey);
-                text = sUri != null
-                        ? "SFTP " + (sUri.getUserInfo() == null ? "" : sUri.getUserInfo() + "@") + sUri.getHost()
-                                + ":" + LogsDownloaderWorkerUtil.getSftpPort(sUri)
-                        : "FTP " + mainHost + ":" + getPortFor(serverKey);
-                text += " " + I18n.text("(not connected)");
+                text = getConnectionTargetText() + " " + I18n.text("(not connected)");
             }
             if (sb.length() > 0)
                 sb.append("    ");
@@ -541,9 +572,8 @@ public class LogsDownloaderWorker {
     }
 
     /**
-     * Updates the connection shown in the configuration panel and, if not given by the user, the port field with
-     * the one in use. Done in the thread pool because the clients may be busy (e.g. logging in) and then in the
-     * EDT.
+     * Updates the connection shown in the configuration panel. Done in the thread pool because the clients may be
+     * busy (e.g. logging in) and then in the EDT.
      */
     void updateConnectionInfo() {
         if (gui == null || gui.connectionInfoLabel == null || threadScheduledPool == null
@@ -551,12 +581,7 @@ public class LogsDownloaderWorker {
             return;
         threadScheduledPool.execute(() -> {
             String text = getConnectionInfo();
-            Integer portInUse = manualTarget ? null : getConnectionPort();
-            SwingUtilities.invokeLater(() -> {
-                gui.connectionInfoLabel.setText(text);
-                if (portInUse != null)
-                    gui.portField.setText("" + portInUse);
-            });
+            SwingUtilities.invokeLater(() -> gui.connectionInfoLabel.setText(text));
         });
     }
 
@@ -1563,6 +1588,7 @@ public class LogsDownloaderWorker {
         GuiUtils.setLookAndFeel();
 
         final LogsDownloaderWorker logFetcher = new LogsDownloaderWorker();
+        logFetcher.setManualTarget(true);
         logFetcher.setEnableLogLabel(true);
 
         logFetcher.gui.frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
