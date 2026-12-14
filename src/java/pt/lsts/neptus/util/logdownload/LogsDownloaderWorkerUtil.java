@@ -117,9 +117,6 @@ class LogsDownloaderWorkerUtil {
      */
     private static final Map<String, String[]> keptCredentials = new ConcurrentHashMap<>();
 
-    /** SFTP servers ("sftp://host:port") for which the user chose FTP, kept only in runtime (not saved to disk) */
-    private static final Set<String> sftpDeclined = ConcurrentHashMap.newKeySet();
-
     /** Where the last login URI (no password) that worked for each system server is kept */
     private static final String LAST_LOGIN_PROPERTIES_FILE = ".cache/db/logs-downloader-login.properties";
     private static final Object LAST_LOGIN_LOCK = new Object();
@@ -337,10 +334,6 @@ class LogsDownloaderWorkerUtil {
     private static FtpDownloader getOrRenewFtpDownloader(FtpDownloader clientFtp, String host, int port,
             URI sftpUri, String systemName, String serverKey, boolean ftpFallback, ConnectionProgress progress)
             throws Exception {
-        if (sftpUri != null && sftpDeclined.contains(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(),
-                getSftpPort(sftpUri))))
-            sftpUri = null; // The user chose FTP for this server
-
         if (clientFtp != null) {
             boolean sftpClient = clientFtp instanceof SftpDownloader;
             // Only reused on its server (e.g. not if the system changed, its login is not used on other), and an
@@ -463,8 +456,6 @@ class LogsDownloaderWorkerUtil {
             }
             if (sftp) {
                 client = askSftpCredentials(sftpUri, name, parent, progress);
-                if (client != null)
-                    sftpDeclined.remove(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(), getSftpPort(sftpUri)));
             }
             else {
                 client = askFtpCredentials(host, port, name, parent, progress);
@@ -531,7 +522,6 @@ class LogsDownloaderWorkerUtil {
                     if (sftp.renewClient()) {
                         if (!withKeys)
                             keptCredentials.put(getCredentialsKey(SFTP_SCHEME, host, port), credentials);
-                        sftpDeclined.remove(getCredentialsKey(SFTP_SCHEME, host, port));
                         client = sftp;
                     }
                     else {
@@ -650,7 +640,6 @@ class LogsDownloaderWorkerUtil {
                             + getSftpPort(sftpUri) + (unreachable ? " did not answer" : " not done"));
                 if (isCanceled(progress) || !askToUseFtp(name, sftpUri, unreachable, host, port, parent))
                     throw new IOException("SFTP login to '" + name + "' failed and FTP not chosen");
-                sftpDeclined.add(getCredentialsKey(SFTP_SCHEME, sftpUri.getHost(), getSftpPort(sftpUri)));
                 client = loginWithFtp(host, port, name, progress);
             }
         }
