@@ -543,31 +543,31 @@ public class PmelNetCDFExporter extends MRAExporterFilter {
                     if (containsDissolvedOxygen) {
                         IMCMessage msg = getNextMessage(source, logVehicleId, curIndex, time, dataSamplePeriod, "DissolvedOxygen");
                         if (msg != null) {
-                            cdomVar.insertData(msg.getFloat("value"), idx);
+                            dissolvedOxygenVar.insertData(msg.getFloat("value"), idx);
                             entityForTemp = entityForTemp >= 0 ? entityForTemp : msg.getSrcEnt();
                         }
                         else {
-                            cdomVar.insertData(Float.NaN, idx);
+                            dissolvedOxygenVar.insertData(Float.NaN, idx);
                         }
                     }
                     if (containsAirSaturation) {
                         IMCMessage msg = getNextMessage(source, logVehicleId, curIndex, time, dataSamplePeriod, "AirSaturation");
                         if (msg != null) {
-                            cdomVar.insertData(msg.getFloat("value"), idx);
+                            airSaturationVar.insertData(msg.getFloat("value"), idx);
                             entityForTemp = entityForTemp >= 0 ? entityForTemp : msg.getSrcEnt();
                         }
                         else {
-                            cdomVar.insertData(Float.NaN, idx);
+                            airSaturationVar.insertData(Float.NaN, idx);
                         }
                     }
                     if (containsOpticalBackscatter) {
                         IMCMessage msg = getNextMessage(source, logVehicleId, curIndex, time, dataSamplePeriod, "OpticalBackscatter");
                         if (msg != null) {
-                            cdomVar.insertData(msg.getFloat("value"), idx);
+                            opticalBackscatterVar.insertData(msg.getFloat("value"), idx);
                             entityForTemp = entityForTemp >= 0 ? entityForTemp : msg.getSrcEnt();
                         }
                         else {
-                            cdomVar.insertData(Float.NaN, idx);
+                            opticalBackscatterVar.insertData(Float.NaN, idx);
                         }
                     }
                 }
