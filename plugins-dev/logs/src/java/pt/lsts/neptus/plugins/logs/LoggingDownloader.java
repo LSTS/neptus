@@ -371,8 +371,14 @@ public class LoggingDownloader extends ConsolePanel implements MainVehicleChange
 
     /**
      * Shows the downloader frame, selecting the main system tab (Ctrl+L / View menu).
+     * If it is already shown and focused, hides it (Ctrl+L toggles it).
      */
     private void showDownloader() {
+        if (logsFrame.isVisible() && logsFrame.isActive()) {
+            logsFrame.setVisible(false);
+            return;
+        }
+
         if (!logsFrame.isVisible() && getConsole() != null && getConsole().isShowing()) {
             // Left side of the console, vertically centered
             Point p = getConsole().getLocationOnScreen();
