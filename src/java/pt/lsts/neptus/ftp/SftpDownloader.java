@@ -135,11 +135,11 @@ public class SftpDownloader extends FtpDownloader {
     }
 
     /**
-     * @return a new (not connected) client with the same host, port, login and base folder
+     * @return a new (not connected) client for the host with the same port, login and base folder
      */
     @Override
-    public SftpDownloader newLike() throws Exception {
-        return new SftpDownloader(getHost(), getPort(), baseDir, sftpUsername, sftpPassword, privateKeys);
+    public SftpDownloader newLike(String host) throws Exception {
+        return new SftpDownloader(host, getPort(), baseDir, sftpUsername, sftpPassword, privateKeys);
     }
 
     /**

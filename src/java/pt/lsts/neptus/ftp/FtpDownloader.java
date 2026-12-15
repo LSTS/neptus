@@ -163,6 +163,14 @@ public class FtpDownloader {
      * @return a new (not connected) client with the same host, port and login
      */
     public FtpDownloader newLike() throws Exception {
+        return newLike(host);
+    }
+
+    /**
+     * @param host the host of the new client
+     * @return a new (not connected) client for the host with the same port and login
+     */
+    public FtpDownloader newLike(String host) throws Exception {
         FtpDownloader ftp = new FtpDownloader(host, port, remoteVerificationEnabled);
         ftp.username = username;
         ftp.password = password;

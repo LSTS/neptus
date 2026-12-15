@@ -117,6 +117,14 @@ class LogsDownloaderWorkerUtil {
      */
     private static final Map<String, String[]> keptCredentials = new ConcurrentHashMap<>();
 
+    /**
+     * Logins (see {@link FtpDownloader#getLoginUri()}) refused or not reachable on the other servers of a system
+     * done like the main one (see {@link #getOrRenewFtpDownloader(String, LinkedHashMap, String, int, URI, String,
+     * boolean, ConnectionProgress)}), the server is taken as not existing and the login is not tried again (until
+     * forgotten with {@link #forgetServerNotFound(String)})
+     */
+    private static final Set<String> serversNotFound = ConcurrentHashMap.newKeySet();
+
     /** Where the last login URI (no password) that worked for each system server is kept */
     private static final String LAST_LOGIN_PROPERTIES_FILE = ".cache/db/logs-downloader-login.properties";
     private static final Object LAST_LOGIN_LOCK = new Object();
@@ -210,7 +218,8 @@ class LogsDownloaderWorkerUtil {
     }
 
     /**
-     * Creates a message listener for {@link EntityState} for {@link LogsDownloaderWorker}.
+     * Creates a message listener for {@link EntityState} for {@link LogsDownloaderWorker}. When the camera CPU
+     * is turned on, its server is tried again (see {@link #forgetServerNotFound(String)}).
      * 
      * @param worker
      * @param cameraButton
@@ -234,6 +243,8 @@ class LogsDownloaderWorkerUtil {
                             if (descStateCode != null
                                     && ("active".equalsIgnoreCase(descStateCode.trim()) || I18n.text("active")
                                             .equalsIgnoreCase(descStateCode.trim()))) {
+                                if (cameraButton.getBackground() != LogsDownloaderWorker.CAM_CPU_ON_COLOR)
+                                    forgetServerNotFound(worker.getHostFor(LogsDownloaderWorker.SERVER_CAM));
                                 cameraButton.setBackground(LogsDownloaderWorker.CAM_CPU_ON_COLOR);
                             }
                             else {
@@ -310,6 +321,11 @@ class LogsDownloaderWorkerUtil {
      * If all logins are refused or the user cancels (on the progress), the returned client is not connected (see
      * {@link #loginAskingUser}).
      * 
+     * The other servers (e.g. {@link LogsDownloaderWorker#SERVER_CAM}) are logged in with the same protocol, port
+     * and login of the main one (that has to be connected), once: if refused or not reachable, the server is taken
+     * as not existing and not tried again (see {@link #forgetServerNotFound(String)}). The SFTP URI and FTP
+     * fallback are only for the main server.
+     * 
      * @param serverKey
      * @param ftpDownloaders
      * @param host the FTP host
@@ -325,10 +341,77 @@ class LogsDownloaderWorkerUtil {
     static FtpDownloader getOrRenewFtpDownloader(String serverKey, LinkedHashMap<String, FtpDownloader> ftpDownloaders,
             String host, int port, URI sftpUri, String systemName, boolean ftpFallback, ConnectionProgress progress)
             throws Exception {
-        FtpDownloader ftpDwnldr = getOrRenewFtpDownloader(ftpDownloaders.get(serverKey), host, port, sftpUri,
-                systemName, serverKey, ftpFallback, progress);
+        FtpDownloader ftpDwnldr = LogsDownloaderWorker.SERVER_MAIN.equals(serverKey)
+                ? getOrRenewFtpDownloader(ftpDownloaders.get(serverKey), host, port, sftpUri, systemName, serverKey,
+                        ftpFallback, progress)
+                : getOrRenewLikeMain(ftpDownloaders.get(serverKey),
+                        ftpDownloaders.get(LogsDownloaderWorker.SERVER_MAIN), host, systemName, serverKey, progress);
         ftpDownloaders.put(serverKey, ftpDwnldr); // Even if null is added
         return ftpDwnldr;
+    }
+
+    /**
+     * Logs in the server on the host with the same protocol, port and login of the main client (see
+     * {@link #getOrRenewFtpDownloader(String, LinkedHashMap, String, int, URI, String, boolean,
+     * ConnectionProgress)}). Its client is reused if alive and with that login.
+     *
+     * @return the connected client
+     * @throws IOException if the main client is not connected, or the login was refused, not reachable or done
+     *             before with no success (see {@link #serversNotFound})
+     */
+    private static FtpDownloader getOrRenewLikeMain(FtpDownloader clientFtp, FtpDownloader mainClient, String host,
+            String systemName, String serverKey, ConnectionProgress progress) throws Exception {
+        if (mainClient == null || !mainClient.isConnected())
+            throw new IOException("Main server not connected to know the login for '" + serverKey + "'");
+
+        FtpDownloader like = mainClient.newLike(host);
+        String loginUri = like.getLoginUri();
+        if (clientFtp != null) {
+            if (loginUri.equals(clientFtp.getLoginUri()) && clientFtp.isAlive())
+                return clientFtp;
+            closeQuietly(clientFtp);
+        }
+        if (serversNotFound.contains(loginUri))
+            throw new IOException("Not found before with " + loginUri);
+        if (isCanceled(progress))
+            throw new IOException("Cancelled");
+
+        note(progress, I18n.textf("%name: %login", getCredentialsName(systemName, serverKey), getLoginText(like)));
+        boolean loggedIn;
+        try {
+            loggedIn = like.renewClient();
+        }
+        catch (Exception e) {
+            loggedIn = false;
+            NeptusLog.pub().debug(e);
+        }
+        if (!loggedIn) {
+            serversNotFound.add(loginUri);
+            closeQuietly(like);
+            NeptusLog.pub().info("No '" + serverKey + "' server for '" + systemName + "' with " + loginUri
+                    + " (like the main one), not tried again");
+            throw new IOException("Not found with " + loginUri);
+        }
+        return like;
+    }
+
+    /**
+     * Forgets the other servers (e.g. the camera CPU) on the host taken as not existing, for them to be tried
+     * again (e.g. when the camera CPU is turned on).
+     *
+     * @param host
+     */
+    static void forgetServerNotFound(String host) {
+        if (host == null || host.isEmpty())
+            return;
+        serversNotFound.removeIf(uri -> {
+            try {
+                return host.equalsIgnoreCase(new URI(uri).getHost());
+            }
+            catch (URISyntaxException e) {
+                return true;
+            }
+        });
     }
 
     private static FtpDownloader getOrRenewFtpDownloader(FtpDownloader clientFtp, String host, int port,
@@ -603,8 +686,8 @@ class LogsDownloaderWorkerUtil {
      * For when {@link #getOrRenewFtpDownloader} did not connect, on user actions:
      * <ul>
      * <li>if SFTP was tried, asks the SFTP credentials (unless the server did not answer). If not logged in and
-     * ftpFallback, informs the user and asks if FTP is to be used (if so, SFTP is not tried again for the server
-     * until Neptus restarts);</li>
+     * ftpFallback, informs the user and asks if FTP is to be used (SFTP is tried again on the next user
+     * request);</li>
      * <li>if the FTP refused the login, asks the FTP credentials.</li>
      * </ul>
      * Asks until the login succeeds or the user cancels (on the dialogs or on the progress). The credentials are
@@ -837,6 +920,7 @@ class LogsDownloaderWorkerUtil {
      * Creates a new (not connected) client for a download like the one used for the listing (same protocol,
      * server and login).
      * 
+     * @param serverKey
      * @param listingFtp the client used for the listing (can be {@code null}, not used if for other server)
      * @param host the FTP host
      * @param port the FTP port
@@ -844,9 +928,11 @@ class LogsDownloaderWorkerUtil {
      * @return
      * @throws Exception
      */
-    static FtpDownloader createFtpDownloaderLike(FtpDownloader listingFtp, String host, int port, URI sftpUri)
-            throws Exception {
-        if (listingFtp != null && isClientFor(listingFtp, host, port, sftpUri))
+    static FtpDownloader createFtpDownloaderLike(String serverKey, FtpDownloader listingFtp, String host, int port,
+            URI sftpUri) throws Exception {
+        boolean main = LogsDownloaderWorker.SERVER_MAIN.equals(serverKey);
+        if (listingFtp != null && (main ? isClientFor(listingFtp, host, port, sftpUri)
+                : host.equalsIgnoreCase(listingFtp.getHost())))
             return listingFtp.newLike();
         return new FtpDownloader(host, port, false);
     }

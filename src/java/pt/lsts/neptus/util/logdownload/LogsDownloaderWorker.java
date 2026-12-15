@@ -875,8 +875,8 @@ public class LogsDownloaderWorker {
             String serverKey = lfx.getHost();
             String host = getHostFor(serverKey); // lfx.getHost();
             int port = getPortFor(serverKey); // this.port;
-            FtpDownloader ftpDownloader = LogsDownloaderWorkerUtil.createFtpDownloaderLike(ftpDownloaders.get(serverKey),
-                    host, port, getSftpUriFor(serverKey));
+            FtpDownloader ftpDownloader = LogsDownloaderWorkerUtil.createFtpDownloaderLike(serverKey,
+                    ftpDownloaders.get(serverKey), host, port, getSftpUriFor(serverKey));
 
             if (lfx.isDirectory()) {
                 HashMap<String, FTPFile> directoryContentsList = new LinkedHashMap<>();

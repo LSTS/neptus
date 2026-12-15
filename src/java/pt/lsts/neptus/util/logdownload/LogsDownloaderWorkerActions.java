@@ -312,6 +312,9 @@ class LogsDownloaderWorkerActions {
      * 
      * It fills the provided retList and serversLogPresenceList.
      * 
+     * The main server is logged in first, the others are logged in like it (see {@link #loginTo}) and listed
+     * with it.
+     * 
      * @param baselogFolderList
      * @param serversLogPresenceList
      * @param askCredentials if the user can be asked for SFTP credentials or private key passphrases
@@ -338,10 +341,13 @@ class LogsDownloaderWorkerActions {
                 return askCredentials ? gui.frame : null;
             }
         };
+        FtpDownloader mainClient = loginTo(LogsDownloaderWorker.SERVER_MAIN, askCredentials, progress);
         servers.parallelStream().forEach(serverKey -> {
             try {
                 long timeD2 = System.currentTimeMillis();
-                LinkedHashMap<FTPFile, String> ret = getBaseLogListFrom(serverKey, askCredentials, progress);
+                FtpDownloader client = LogsDownloaderWorker.SERVER_MAIN.equals(serverKey) ? mainClient
+                        : mainClient != null ? loginTo(serverKey, false, progress) : null;
+                LinkedHashMap<FTPFile, String> ret = getBaseLogListFrom(serverKey, client);
                 retLst.put(serverKey, ret);
                 NeptusLog.pub().debug(".......get list from '" + serverKey + "' server "
                         + (System.currentTimeMillis() - timeD2) + "ms");
@@ -359,32 +365,34 @@ class LogsDownloaderWorkerActions {
     }
 
     /**
-     * Contacts the server given by the serverKey ID and gets the base logs list.
+     * Logs in the server given by the serverKey ID.
      * 
      * Uses {@link LogsDownloaderWorker#getHostFor(String)} and
      * {@link LogsDownloaderWorker#getPortFor(String)} to fill the destination.
      * 
-     * Tries SFTP if the system announced it (or it was the last login that worked) and else FTP
-     * ({@link LogsDownloaderWorkerUtil#getOrRenewFtpDownloader(String, LinkedHashMap, String, int, URI, String, boolean, ConnectionProgress)}).
+     * On the main server, tries SFTP if the system announced it (or it was the last login that worked) and else
+     * FTP ({@link LogsDownloaderWorkerUtil#getOrRenewFtpDownloader(String, LinkedHashMap, String, int, URI, String, boolean, ConnectionProgress)}).
      * If the login fails and askCredentials, asks the user for the credentials or to use FTP
      * ({@link LogsDownloaderWorkerUtil#loginAskingUser}); if not askCredentials and SFTP fails, tries FTP. The
      * login that worked is kept as the last one ({@link LogsDownloaderWorkerUtil#rememberLogin(String, FtpDownloader)}).
      * 
+     * The other servers (e.g. {@link LogsDownloaderWorker#SERVER_CAM}) are logged in like the main one (that has
+     * to be logged in first), with no questions to the user, and if that fails are taken as not existing.
+     * 
      * @param serverKey
-     * @param askCredentials if the user can be asked for credentials or to use FTP
+     * @param askCredentials if the user can be asked for credentials or to use FTP (main server only)
      * @param progress to show the connection attempts (on the list progress bar) and cancel them (with the stop
      *            of the list button) (can be {@code null})
-     * @return
+     * @return the connected client or {@code null} if not
      */
-    private LinkedHashMap<FTPFile, String> getBaseLogListFrom(String serverKey, boolean askCredentials,
-            ConnectionProgress progress) {
-        LinkedHashMap<FTPFile, String> retList = null;
+    private FtpDownloader loginTo(String serverKey, boolean askCredentials, ConnectionProgress progress) {
         String host = worker.getHostFor(serverKey);
         int port = worker.getPortFor(serverKey);
         
         if (host.length() == 0) // || !worker.isServerAvailable(serverKey))
-            return retList;
+            return null;
         
+        boolean main = LogsDownloaderWorker.SERVER_MAIN.equals(serverKey);
         URI sftpUri = worker.getSftpUriFor(serverKey);
         try {
             boolean ftpFallback = worker.hasFtpFallback(serverKey);
@@ -392,19 +400,50 @@ class LogsDownloaderWorkerActions {
                     worker.getFtpDownloaders(), host, port, sftpUri, worker.getLogLabel(),
                     !askCredentials && ftpFallback, progress);
             if (!clientFtp.isConnected()) { // Login refused or cancelled
-                if (!askCredentials)
+                if (!askCredentials || !main)
                     throw new IOException("Login refused for '" + serverKey + "'");
                 clientFtp = LogsDownloaderWorkerUtil.loginAskingUser(serverKey, worker.getFtpDownloaders(),
                         clientFtp, host, port, sftpUri, worker.getLogLabel(), ftpFallback, gui.frame, progress);
             }
-            LogsDownloaderWorkerUtil.rememberLogin(
-                    LogsDownloaderWorkerUtil.getCredentialsName(worker.getLogLabel(), serverKey), clientFtp);
+            if (main)
+                LogsDownloaderWorkerUtil.rememberLogin(
+                        LogsDownloaderWorkerUtil.getCredentialsName(worker.getLogLabel(), serverKey), clientFtp);
+            return clientFtp;
+        }
+        catch (Exception e) {
+            String msg = "Connecting " + serverKey + " with " + host + ":" + port + " with error: " + e.getMessage();
+            if (main)
+                NeptusLog.pub().error(msg);
+            else
+                NeptusLog.pub().debug(msg);
+            return null;
+        }
+        finally {
+            worker.updateConnectionInfo();
+        }
+    }
+
+    /**
+     * Gets the base logs list from the server given by the serverKey ID with its client (see {@link #loginTo}).
+     * 
+     * @param serverKey
+     * @param clientFtp the connected client ({@code null} if not, nothing is listed)
+     * @return
+     */
+    private LinkedHashMap<FTPFile, String> getBaseLogListFrom(String serverKey, FtpDownloader clientFtp) {
+        LinkedHashMap<FTPFile, String> retList = null;
+        if (clientFtp == null) {
+            worker.serverAvailabilityForListing.remove(serverKey);
+            return retList;
+        }
+        try {
             if (!worker.serverAvailabilityForListing.contains(serverKey))
                 worker.serverAvailabilityForListing.add(serverKey);
             retList = clientFtp.listLogs();
         }
         catch (Exception e) {
-            String msg = "Connecting " + serverKey + " with " + host + ":" + port + " with error: " + e.getMessage();
+            String msg = "Listing " + serverKey + " with " + clientFtp.getHost() + ":" + clientFtp.getPort()
+                    + " with error: " + e.getMessage();
             if (LogsDownloaderWorker.SERVER_CAM.equals(serverKey))
                 NeptusLog.pub().warn(msg);
             else
@@ -418,7 +457,7 @@ class LogsDownloaderWorkerActions {
     }
 
     /**
-     * For the given server with serverKey ID, takes his {@link #getBaseLogListFrom(String)}
+     * For the given server with serverKey ID, takes his {@link #getBaseLogListFrom(String, FtpDownloader)}
      * reply as toProcessLogList and fill the serversLogPresenceList for each base log
      * adding the serverKey to the list of presence for that base log.
      * 
